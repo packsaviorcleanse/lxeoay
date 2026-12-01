@@ -1,0 +1,730 @@
+diff --git a/prboom2/src/CMakeLists.txt b/prboom2/src/CMakeLists.txt
+index cb9a3d7..c20e4c7 100644
+--- a/prboom2/src/CMakeLists.txt
++++ b/prboom2/src/CMakeLists.txt
+@@ -602,3 +602,20 @@ function(AddGameExecutable TARGET SOURCES)
+ endfunction()
+ 
+ AddGameExecutable(dsda-doom "${DSDA_SOURCES}")
++
++# Evil (evil-boom): the game as a library, run a tic at a time from outside.
++add_library(dsda-evil SHARED ${DSDA_SOURCES}
++    gl_clipper.c gl_drawinfo.c gl_fbo.c gl_light.c gl_main.c gl_map.c gl_missingtexture.c
++    gl_opengl.c gl_preprocess.c gl_progress.c gl_shader.c gl_sky.c gl_texture.c gl_vertex.c
++    gl_wipe.c
++    ${CMAKE_CURRENT_SOURCE_DIR}/../../../../dsda/evil_api.c)
++dsda_target_silence_deprecation(dsda-evil)
++dsda_target_enable_fast_math(dsda-evil)
++set(TARGET dsda-evil)  # (the helper reads TARGET from its caller)
++dsda_target_use_config_h(dsda-evil)
++target_compile_features(dsda-evil PRIVATE cxx_std_11)
++target_include_directories(dsda-evil PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
++target_link_libraries(dsda-evil PRIVATE dsda::dependencies)
++# (the .dll is a runtime output, the .so a library one: both beside dsda-doom.wad)
++set_target_properties(dsda-evil PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${DSDA_OUTPUT_PATH} LIBRARY_OUTPUT_DIRECTORY ${DSDA_OUTPUT_PATH} C_STANDARD 99)
++add_dependencies(dsda-evil dsda-doom-wad)
+diff --git a/prboom2/src/SDL/i_sound.c b/prboom2/src/SDL/i_sound.c
+index 28a9cdc..5392d15 100644
+--- a/prboom2/src/SDL/i_sound.c
++++ b/prboom2/src/SDL/i_sound.c
+@@ -701,6 +701,11 @@ dboolean I_AnySoundStillPlaying(void)
+ 
+ static void UpdateMusic (void *buff, unsigned nsamp);
+ 
++/* Evil: the whole mix's loudness, 0-100 (evil_volume: the stream console's master, over the
++ * game's own sfx and music volumes). Set from the game's thread, read here on SDL's sound
++ * thread: an atomic */
++SDL_atomic_t evil_master_volume = { 100 };
++
+ static void I_UpdateSound(void *unused, Uint8 *stream, int len)
+ {
+   // Mix current sound data.
+@@ -821,6 +826,16 @@ static void I_UpdateSound(void *unused, Uint8 *stream, int len)
+       }
+     }
+ 
++    /* (Evil: the master over music and sfx together, both in dl/dr by now) */
++    {
++      int evil_master = SDL_AtomicGet(&evil_master_volume);
++      if (evil_master != 100)
++      {
++        dl = dl * evil_master / 100;
++        dr = dr * evil_master / 100;
++      }
++    }
++
+     // Clamp to range. Left hardware channel.
+     // Has been char instead of short.
+     // if (dl > 127) *leftout = 127;
+diff --git a/prboom2/src/SDL/i_system.c b/prboom2/src/SDL/i_system.c
+index 1fec088..e8dfc4a 100644
+--- a/prboom2/src/SDL/i_system.c
++++ b/prboom2/src/SDL/i_system.c
+@@ -155,8 +155,14 @@ fixed_t I_GetTimeFrac (void)
+  *
+  * CPhipps - extracted from G_ReloadDefaults because it is O/S based
+  */
++// Evil (evil-boom): when set, this seed instead of the clock (the same game every run)
++int evil_fixed_seed;
++unsigned long evil_seed_value;
++
+ unsigned long I_GetRandomTimeSeed(void)
+ {
++  if (evil_fixed_seed)
++    return evil_seed_value;
+   return (unsigned long)time(NULL);
+ }
+ 
+diff --git a/prboom2/src/d_main.c b/prboom2/src/d_main.c
+index 4e6abe4..b479a44 100644
+--- a/prboom2/src/d_main.c
++++ b/prboom2/src/d_main.c
+@@ -2297,9 +2297,21 @@ static void D_DoomMainSetup(void)
+ // D_DoomMain
+ //
+ 
++// Evil (evil-boom): the setup without the main loop; she runs the tics herself.
++void D_DoomMainSetupForEvil(void)
++{
++  D_DoomMainSetup();
++}
++
+ void D_DoomMain(void)
+ {
+   D_DoomMainSetup(); // CPhipps - setup out of main execution stack
+ 
+   D_DoomLoop ();  // never returns
+ }
++
++/* Evil: the title pages drawn (D_PageDrawer, static here) for evil_draw */
++void D_EvilPageDrawer(void)
++{
++  D_PageDrawer();
++}
+diff --git a/prboom2/src/dsda/messenger.c b/prboom2/src/dsda/messenger.c
+index bbdfdb6..07e713f 100644
+--- a/prboom2/src/dsda/messenger.c
++++ b/prboom2/src/dsda/messenger.c
+@@ -106,7 +106,17 @@ void dsda_AddAlert(const char* str) {
+   dsda_QueueMessage(str, message_alert);
+ }
+ 
++// Evil (evil-boom): the last message the game gave each player and when, shown or not
++// ("You need a blue key to open this door": a player knows what she pressed was locked)
++const char* evil_message[MAX_MAXPLAYERS];
++int evil_message_tic[MAX_MAXPLAYERS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
++
+ void dsda_AddPlayerMessage(const char* str, player_t* player) {
++  int evil_i = (int)(player - players);
++  if (evil_i >= 0 && evil_i < MAX_MAXPLAYERS) {
++    evil_message[evil_i] = str;
++    evil_message_tic[evil_i] = gametic;
++  }
+   if (dsda_ShowMessages() && player == &players[displayplayer])
+     dsda_QueueMessage(str, message_normal);
+ }
+diff --git a/prboom2/src/dsda/save.c b/prboom2/src/dsda/save.c
+index 5089f33..e963438 100644
+--- a/prboom2/src/dsda/save.c
++++ b/prboom2/src/dsda/save.c
+@@ -129,7 +129,17 @@ static void dsda_UnArchiveContext(void) {
+ 
+   P_LOAD_X(leave_data);
+ 
+-  G_InitNew(gameskill, gameepisode, gamemap, false);
++  // Evil (evil-boom): a game of the level that's up put back without setting the level up
++  // again (evil_restore, evil_api.c)
++  {
++    extern int evil_level_stays;
++    void evil_level_again(void);
++
++    if (evil_level_stays)
++      evil_level_again();
++    else
++      G_InitNew(gameskill, gameepisode, gamemap, false);
++  }
+ 
+   P_LOAD_X(map_colormap);
+ 
+diff --git a/prboom2/src/g_game.c b/prboom2/src/g_game.c
+index a8d215e..5d61c41 100644
+--- a/prboom2/src/g_game.c
++++ b/prboom2/src/g_game.c
+@@ -2873,6 +2873,12 @@ void G_DoNewGame (void)
+   G_ReloadDefaults();            // killough 3/1/98
+   netgame = solo_net;
+   deathmatch = false;
++  // Evil (evil-boom): a co-op or deathmatch game's players kept (G_ReloadDefaults leaves only
++  // the first in the game), and the deathmatch (evil_players, evil_mode, evil_api.c)
++  {
++    void evil_players_again(void);
++    evil_players_again();
++  }
+ 
+   dsda_NewGameMap(&realEpisode, &realMap);
+   dsda_ResetLeaveData();
+diff --git a/prboom2/src/p_inter.c b/prboom2/src/p_inter.c
+index c941fd6..185805e 100644
+--- a/prboom2/src/p_inter.c
++++ b/prboom2/src/p_inter.c
+@@ -1226,7 +1226,63 @@ static dboolean P_InfightingImmune(mobj_t *target, mobj_t *source)
+ 
+ static dboolean P_MorphMonster(mobj_t * actor);
+ 
++// Evil (evil-boom): every hit on the player kept, what it took and where it came from.
++evil_hit_t evil_hits[EVIL_HITS];
++int evil_hit_count;
++
++static void P_DamageMobjReal(mobj_t *target,mobj_t *inflictor, mobj_t *source, int damage);
++
+ void P_DamageMobj(mobj_t *target,mobj_t *inflictor, mobj_t *source, int damage)
++{
++  player_t *player = target->player;
++  int health, armor;
++  if (!player)
++  {
++    P_DamageMobjReal(target, inflictor, source, damage);
++    return;
++  }
++  health = player->health;
++  armor = player->armorpoints[ARMOR_ARMOR];
++  P_DamageMobjReal(target, inflictor, source, damage);
++  if (player->health < health || player->armorpoints[ARMOR_ARMOR] < armor)
++  {
++    evil_hit_t *h = &evil_hits[evil_hit_count % EVIL_HITS];
++    h->health = health - player->health;
++    h->armor = armor - player->armorpoints[ARMOR_ARMOR];
++    h->inflictor = inflictor ? (int)inflictor->type : -1;
++    h->source = source ? (int)source->type : -1;
++    h->self = source == target;
++    h->cause = inflictor || source ? 0
++             : target->ceilingz - target->floorz < target->height ? 1
++             : damage >= 10000 ? 3
++             : 2;
++    // (as ST_updateFaceWidget turns the face: straight within 45 degrees of her facing, else
++    // to the side it's on; behind is one side or the other)
++    h->source_id = source ? source->evil_id : 0;
++    h->player = (int)(player - players);
++    h->side = 2;
++    if (source && source != target)
++    {
++      angle_t badguy = R_PointToAngle2(target->x, target->y, source->x, source->y);
++      angle_t diff;
++      int right;
++      if (badguy > target->angle)
++      {
++        diff = badguy - target->angle;
++        right = diff > ANG180;
++      }
++      else
++      {
++        diff = target->angle - badguy;
++        right = diff <= ANG180;
++      }
++      h->side = diff < ANG45 ? 0 : right ? 1 : -1;
++    }
++    evil_hit_count++;
++  }
++}
++
++static void P_DamageMobjReal(mobj_t *target,mobj_t *inflictor, mobj_t *source, int damage)
+ {
+   player_t *player;
+   dboolean justhit = false;          /* killough 11/98 */
+diff --git a/prboom2/src/p_inter.h b/prboom2/src/p_inter.h
+index 3ec7d91..b694a76 100644
+--- a/prboom2/src/p_inter.h
++++ b/prboom2/src/p_inter.h
+@@ -48,6 +48,21 @@
+ dboolean P_GivePower(player_t *, int);
+ void P_TouchSpecialThing(mobj_t *special, mobj_t *toucher);
+ void P_DamageMobj(mobj_t *target,mobj_t *inflictor,mobj_t *source,int damage);
++
++// Evil (evil-boom): the hits on the player, the last EVIL_HITS of them (evil_hit_count in all)
++typedef struct
++{
++  int health, armor;     // what it took
++  int inflictor, source; // thing types (-1: none): what hit her, whose it was
++  int self;              // her own (a rocket of hers, a barrel she set off)
++  int cause;             // 0 a thing, 1 a crusher, 2 the floor, 3 something else
++  int source_id;         // whose it was: that thing's evil_id (0: no one's); for measuring, not hers to know
++  int side;              // where the status bar's face looks for it: -1 left, 0 straight at it, 1 right; 2: nowhere (no one's)
++  int player;            // which player it was on (players[]: more than one in a co-op game)
++} evil_hit_t;
++#define EVIL_HITS 64
++extern evil_hit_t evil_hits[EVIL_HITS];
++extern int evil_hit_count;
+ void P_HealMobj(mobj_t *mo, int num);
+ int P_PlayerHealthIncrease(int value);
+ 
+diff --git a/prboom2/src/p_map.c b/prboom2/src/p_map.c
+index 2b511c4..ce4a8cf 100644
+--- a/prboom2/src/p_map.c
++++ b/prboom2/src/p_map.c
+@@ -2196,6 +2196,21 @@ fixed_t   shootz;
+ int       la_damage;
+ fixed_t   attackrange;
+ 
++// Evil (evil-boom): the player's bullets and pellets (a trace of MISSILERANGE with damage, one
++// a pellet), counted: all of them, those that hit a thing that can be shot, those of them a
++// barrel, and those that hit nothing in a tic one of them had killed in (the rest of a shell
++// through where its target stood: not shots into a wall). For measuring what her shots hit;
++// not hers to know.
++// And by the shot (the pellets of one tic): shots, and those of them no pellet of hit a thing.
++// And the bullets and pellets fired with the trigger held since the shot before (spread on a
++// bullet).
++// (each player's, by their number: more than one in a co-op game)
++int evil_pellets[MAX_MAXPLAYERS][7];
++static int evil_pellet_hit;
++static int evil_kill_tic = -1;
++static int evil_shot_tic[MAX_MAXPLAYERS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
++static int evil_shot_hit[MAX_MAXPLAYERS];
++
+ static fixed_t   aimslope;
+ 
+ // slopes to top and bottom of target
+@@ -2475,6 +2490,8 @@ dboolean PTR_ShootTraverse (intercept_t* in)
+   // hit thing
+   // position a bit closer
+ 
++  evil_pellet_hit = th->type == MT_BARREL ? 2 : 1;  // Evil (evil-boom)
++
+   frac = in->frac - FixedDiv (10*FRACUNIT,attackrange);
+ 
+   x = trace.x + FixedMul (trace.dx, frac);
+@@ -2525,6 +2542,8 @@ dboolean PTR_ShootTraverse (intercept_t* in)
+     {
+       P_DamageMobj(th, shootthing, shootthing, la_damage);
+     }
++    if (th->health <= 0)
++      evil_kill_tic = gametic;  // Evil (evil-boom)
+   }
+ 
+   // don't go any farther
+@@ -2598,7 +2617,38 @@ void P_LineAttack(mobj_t* t1, angle_t angle, fixed_t distance, fixed_t slope,
+   attackrange = distance;
+   aimslope = slope;
+ 
+-  if (P_PathTraverse(t1->x,t1->y,x2,y2,PT_ADDLINES|PT_ADDTHINGS,PTR_ShootTraverse))
++  evil_pellet_hit = 0;  // Evil (evil-boom)
++  {
++    dboolean evil_missed = P_PathTraverse(t1->x,t1->y,x2,y2,PT_ADDLINES|PT_ADDTHINGS,PTR_ShootTraverse);
++    int evil_i = t1->player ? (int)(t1->player - players) : -1;
++    if (evil_i >= 0 && evil_i < MAX_MAXPLAYERS && damage && distance == MISSILERANGE)
++    {
++      int *pellets = evil_pellets[evil_i];
++      pellets[0]++;
++      if (t1->player->refire)
++        pellets[6]++;
++      if (evil_shot_tic[evil_i] != gametic)
++      {
++        evil_shot_tic[evil_i] = gametic;
++        evil_shot_hit[evil_i] = 0;
++        pellets[4]++;
++        pellets[5]++;
++      }
++      if (evil_pellet_hit && !evil_shot_hit[evil_i])
++      {
++        evil_shot_hit[evil_i] = 1;
++        pellets[5]--;
++      }
++      if (evil_pellet_hit)
++        pellets[1]++;
++      if (evil_pellet_hit == 2)
++        pellets[2]++;
++      if (!evil_pellet_hit && evil_kill_tic == gametic)
++        pellets[3]++;
++    }
++    if (!evil_missed)
++      return;
++  }
+   {
+     if (hexen)
+     {
+diff --git a/prboom2/src/p_mobj.c b/prboom2/src/p_mobj.c
+index 9c2a92c..8401332 100644
+--- a/prboom2/src/p_mobj.c
++++ b/prboom2/src/p_mobj.c
+@@ -1721,6 +1721,8 @@ int P_MobjSpawnHealth(const mobj_t* mobj)
+ //
+ // P_SpawnMobj
+ //
++int evil_spawned;  // Evil (evil-boom): things spawned so far (each one's evil_id)
++
+ mobj_t* P_SpawnMobj(fixed_t x,fixed_t y,fixed_t z,mobjtype_t type)
+ {
+   mobj_t*     mobj;
+@@ -1729,6 +1731,7 @@ mobj_t* P_SpawnMobj(fixed_t x,fixed_t y,fixed_t z,mobjtype_t type)
+ 
+   mobj = Z_MallocLevel (sizeof(*mobj));
+   memset (mobj, 0, sizeof (*mobj));
++  mobj->evil_id = ++evil_spawned;  // Evil (evil-boom)
+   info = &mobjinfo[type];
+   mobj->type = type;
+   mobj->info = info;
+diff --git a/prboom2/src/p_mobj.h b/prboom2/src/p_mobj.h
+index 65eb56a..f9efdff 100644
+--- a/prboom2/src/p_mobj.h
++++ b/prboom2/src/p_mobj.h
+@@ -391,6 +391,8 @@ typedef struct mobj_s
+ 
+     int iden_nums;		// hi word stores thing num, low word identifier num
+ 
++    int evil_id;  // Evil (evil-boom): a number of its own, from its spawning on
++
+     // heretic
+     int damage;                 // For missiles
+     uint64_t flags2;           // Heretic & MBF21 flags
+diff --git a/prboom2/src/r_fps.c b/prboom2/src/r_fps.c
+index 7e3a7e5..40b8fc0 100644
+--- a/prboom2/src/r_fps.c
++++ b/prboom2/src/r_fps.c
+@@ -101,7 +101,13 @@ dboolean R_ViewInterpolation(void) {
+ 
+ void R_InterpolateView(player_t *player, fixed_t frac)
+ {
+-  static mobj_t *oviewer;
++  // Evil (evil-boom): the last viewer each player's view was drawn for (a co-op watch draws
++  // every player's view a frame: one kept for all, each frame's view was taken for a new one
++  // and not smoothed)
++  static mobj_t *oviewers[MAX_MAXPLAYERS];
++  int evil_i = (int)(player - players);
++  mobj_t **oviewer_at = &oviewers[evil_i >= 0 && evil_i < MAX_MAXPLAYERS ? evil_i : 0];
++  #define oviewer (*oviewer_at)
+   int quake_intensity;
+ 
+   dboolean NoInterpolate = dsda_CameraPaused() || dsda_PausedViaMenu();
+@@ -219,6 +225,7 @@ void R_InterpolateView(player_t *player, fixed_t frac)
+       }
+     }
+   }
++  #undef oviewer
+ }
+ 
+ void R_ResetViewInterpolation ()
+diff --git a/prboom2/src/r_main.c b/prboom2/src/r_main.c
+index 7885732..1cf8a7b 100644
+--- a/prboom2/src/r_main.c
++++ b/prboom2/src/r_main.c
+@@ -97,6 +97,10 @@ const lighttable_t *fixedcolormap;
+ int      centerx, centery;
+ // e6y: wide-res
+ int wide_centerx;
++// evil: the view's width in degrees over the 4:3 middle of the picture (90: Doom's own),
++// and wide_centerx as a view that wide has it (the weapon's drawn by wide_centerx still)
++int evil_fov = 90;
++int fov_centerx;
+ 
+ fixed_t  focallength;
+ fixed_t  focallengthy;
+@@ -367,9 +371,10 @@ static void R_InitTextureMapping (void)
+ 
+   // For widescreen displays, increase the FOV so that the middle part of the
+   // screen that would be visible on a 4:3 display has the requested FOV.
+-  if (wide_centerx != centerx)
+-  { // wide_centerx is what centerx would be if the display was not widescreen
+-    FieldOfView = (int)(atan((double)centerx * tan((double)FieldOfView * M_PI / FINEANGLES) / (double)wide_centerx) * FINEANGLES / M_PI);
++  if (fov_centerx != centerx)
++  { // fov_centerx is what centerx would be if the display was not widescreen (evil: or
++    // the view not Doom's 90 degrees)
++    FieldOfView = (int)(atan((double)centerx * tan((double)FieldOfView * M_PI / FINEANGLES) / (double)fov_centerx) * FINEANGLES / M_PI);
+     if (FieldOfView > 160 * FINEANGLES / 360)
+       FieldOfView = 160 * FINEANGLES / 360;
+   }
+@@ -683,13 +688,19 @@ void R_ExecuteSetViewSize (void)
+   }
+ 
+   // e6y: wide-res
+-  projection = wide_centerx<<FRACBITS;
++  // evil: a view of evil_fov degrees: the screen's as far off as shows that much
++  fov_centerx = wide_centerx;
++  if (evil_fov != 90)
++    fov_centerx = (int)(wide_centerx / tan(evil_fov * M_PI / 360.0) + 0.5);
++  projection = fov_centerx<<FRACBITS;
+ 
+ // proff 11/06/98: Added for high-res
+   // calculate projectiony using int64_t math to avoid overflow when SCREENWIDTH>4228
+   projectiony = (fixed_t)((((int64_t)cheight * centerx * 320) / 200) / SCREENWIDTH * FRACUNIT);
++  if (evil_fov != 90)
++    projectiony = (fixed_t)((double)projectiony * fov_centerx / wide_centerx);
+   // e6y: this is a precalculated value for more precise flats drawing (see R_MapPlane)
+-  viewfocratio = projectiony / wide_centerx;
++  viewfocratio = projectiony / fov_centerx;
+ 
+   dsda_SetupStretchParams();
+ 
+diff --git a/prboom2/src/r_main.h b/prboom2/src/r_main.h
+index 04b4a91..f3bf1b4 100644
+--- a/prboom2/src/r_main.h
++++ b/prboom2/src/r_main.h
+@@ -61,6 +61,8 @@ extern fixed_t  projection;
+ extern fixed_t  skyiscale;
+ // e6y: wide-res
+ extern int wide_centerx;
++extern int evil_fov;
++extern int fov_centerx;
+ #define RMUL (1.6f/1.333333f)
+ 
+ // proff 11/06/98: Added for high-res
+diff --git a/prboom2/src/r_segs.c b/prboom2/src/r_segs.c
+index 6d60ba4..abd6fdc 100644
+--- a/prboom2/src/r_segs.c
++++ b/prboom2/src/r_segs.c
+@@ -345,7 +345,7 @@ static void R_ApplyLightColormap(draw_column_vars_t *dcvars, fixed_t scale)
+ {
+   if (!fixedcolormap)
+   {
+-    int index = (int)(((int64_t) scale * 160 / wide_centerx) >> LIGHTSCALESHIFT);
++    int index = (int)(((int64_t) scale * 160 / fov_centerx) >> LIGHTSCALESHIFT);
+     if (index >= MAXLIGHTSCALE)
+         index = MAXLIGHTSCALE - 1;
+ 
+diff --git a/prboom2/src/r_things.c b/prboom2/src/r_things.c
+index 4f17958..1c0ea75 100644
+--- a/prboom2/src/r_things.c
++++ b/prboom2/src/r_things.c
+@@ -912,7 +912,7 @@ static void R_ProjectSprite (mobj_t* thing, int lightlevel)
+     vis->colormap = fullcolormap;     // full bright  // killough 3/20/98
+   else
+     {      // diminished light
+-      int index = (int)(((int64_t)xscale * 160 / wide_centerx) >> LIGHTSCALESHIFT);
++      int index = (int)(((int64_t)xscale * 160 / fov_centerx) >> LIGHTSCALESHIFT);
+       if (index >= MAXLIGHTSCALE)
+         index = MAXLIGHTSCALE - 1;
+       vis->colormap = spritelights[index];
+@@ -1236,7 +1236,11 @@ static void R_DrawPSprite (pspdef_t *psp)
+       int lump;
+     } psp_interpolate_t;
+ 
+-    static psp_interpolate_t psp_inter;
++    // Evil (evil-boom): each player's, by the view being drawn (a co-op watch draws every
++    // player's view a frame: one kept for all, each gun was smoothed from the last one drawn's)
++    static psp_interpolate_t psp_inters[MAX_MAXPLAYERS];
++    int evil_i = viewplayer ? (int)(viewplayer - players) : 0;
++    #define psp_inter psp_inters[evil_i >= 0 && evil_i < MAX_MAXPLAYERS ? evil_i : 0]
+ 
+     if (realframe)
+     {
+@@ -1268,6 +1272,7 @@ static void R_DrawPSprite (pspdef_t *psp)
+         psp_inter.lump=lump;
+       }
+     }
++    #undef psp_inter
+   }
+ 
+   if (dsda_HideWeapon())
+diff --git a/prboom2/src/s_sound.c b/prboom2/src/s_sound.c
+index a12136e..55f142b 100644
+--- a/prboom2/src/s_sound.c
++++ b/prboom2/src/s_sound.c
+@@ -320,6 +320,105 @@ void S_ResetAdjustments(void) {
+   adjust_volume = 0;
+ }
+ 
++// Evil (evil-boom): a sound noted as the listener would hear it, by vanilla's rule (heard within
++// 1200 whatever's between, full within 160; its side by the sine of its bearing), whether
++// sound's on or not and whether a channel's found for it or not. And as each other player in
++// the game would hear it from where they are (a co-op game): a sound with no origin (her
++// pickups) only by the listener, as the game plays it only for the player it's showing.
++evil_sound_t evil_sounds[EVIL_SOUNDS];
++int evil_sound_count;
++
++/* How `listener` hears a sound from `origin`: 0, not at all. */
++static int Evil_Hear(mobj_t *origin, mobj_t *listener, int *volume, int *separation, int *own)
++{
++  *volume = 127;
++  *separation = 128;
++  *own = !origin || origin == listener;
++  if (!listener)
++    return 0;
++  if (!*own)
++  {
++    angle_t angle;
++    fixed_t dist = P_AproxDistance(D_abs(listener->x - origin->x), D_abs(listener->y - origin->y)) >> FRACBITS;
++    if (dist >= 1200)
++      return 0;
++    if (dist >= 160)
++      *volume = 127 * (1200 - dist) / (1200 - 160);
++    if (*volume < 1)
++      *volume = 1;
++    if (origin->x != listener->x || origin->y != listener->y)
++    {
++      angle = R_PointToAngle2(listener->x, listener->y, origin->x, origin->y);
++      if (angle <= listener->angle)
++        angle += 0xffffffff;
++      angle -= listener->angle;
++      angle >>= ANGLETOFINESHIFT;
++      *separation = 128 - (FixedMul(S_STEREO_SWING, finesine[angle]) >> FRACBITS);
++    }
++  }
++  return 1;
++}
++
++static void Evil_NoteSound(mobj_t *origin, mobj_t *listener, int sfx_id)
++{
++  evil_sound_t *e;
++  int volume[MAX_MAXPLAYERS], separation[MAX_MAXPLAYERS], own[MAX_MAXPLAYERS];
++  int i, heard = 0;
++  sfx_id &= ~PICKUP_SOUND;
++  if (sfx_id == sfx_None)
++    return;
++  for (i = 0; i < MAX_MAXPLAYERS; i++)
++  {
++    mobj_t *ears = i == displayplayer ? listener
++                 : playeringame[i] && origin ? players[i].mo
++                 : NULL;
++    if (!Evil_Hear(origin, ears, &volume[i], &separation[i], &own[i]))
++      volume[i] = 0;
++    else
++      heard = 1;
++  }
++  if (!heard)
++    return;
++  e = &evil_sounds[evil_sound_count % EVIL_SOUNDS];
++  e->tic = gametic;
++  e->sfx = sfx_id;
++  e->chasing = 0;
++  if (origin && origin->thinker.function == P_MobjThinker)
++  {
++    e->origin_id = origin->evil_id;
++    e->origin_type = (int)origin->type;
++    // (is the state it's in one of its chase's: the loop from its see state)
++    if (origin->info && origin->info->seestate)
++    {
++      const state_t *first = &states[origin->info->seestate], *st = first;
++      int n = 0;
++      do
++      {
++        if (st == origin->state)
++        {
++          e->chasing = 1;
++          break;
++        }
++        st = &states[st->nextstate];
++      } while (++n < 64 && st != first);
++    }
++  }
++  else
++  {
++    e->origin_id = 0;
++    e->origin_type = -1;
++  }
++  for (i = 0; i < MAX_MAXPLAYERS; i++)
++  {
++    e->own[i] = own[i];
++    e->volume[i] = volume[i];
++    e->separation[i] = separation[i];
++  }
++  e->x = origin ? origin->x >> FRACBITS : listener->x >> FRACBITS;
++  e->y = origin ? origin->y >> FRACBITS : listener->y >> FRACBITS;
++  evil_sound_count++;
++}
++
+ void S_StartSoundAtVolume(void *origin_p, int sfx_id, int volume, dboolean important, int loop_timeout)
+ {
+   int cnum;
+@@ -333,6 +432,8 @@ void S_StartSoundAtVolume(void *origin_p, int sfx_id, int volume, dboolean impor
+   origin = (mobj_t *) origin_p;
+   listener = GetSoundListener();
+ 
++  Evil_NoteSound(origin, listener, sfx_id);  // Evil (evil-boom)
++
+   //jff 1/22/98 return if sound is not enabled
+   if (nosfxparm)
+     return;
+diff --git a/prboom2/src/s_sound.h b/prboom2/src/s_sound.h
+index 633f674..95dd005 100644
+--- a/prboom2/src/s_sound.h
++++ b/prboom2/src/s_sound.h
+@@ -62,6 +62,26 @@ void S_Start(void);
+ //  using <sound_id> from sounds.h
+ //
+ void S_StartSound(void *origin, int sound_id);
++
++// Evil (evil-boom): the sounds the game starts, as the listener would hear them, the last
++// EVIL_SOUNDS of them (evil_sound_count in all). Kept whether sound's on or not.
++typedef struct
++{
++  int tic;         // gametic
++  int sfx;         // the sound's number (sfxenum_t)
++  int origin_id;   // the thing it comes from (its evil_id); 0: not a thing (a sector, a line, none)
++  int origin_type; // that thing's type (mobjtype_t); -1: not a thing
++  int chasing;     // from a thing in its chase (walking) states: a footstep, not an attack
++  // as each player hears it, by their number (players[]; more than one in a co-op game):
++  int own[MAX_MAXPLAYERS];         // their own (no origin, or they themselves)
++  int volume[MAX_MAXPLAYERS];      // 0-127 by its distance (127 within 160, falling to nothing
++                                   // at 1200); 0: not heard
++  int separation[MAX_MAXPLAYERS];  // 0-255, 128 the middle: which side it's on (never front or back)
++  int x, y;        // where it comes from (map units): the game's, not something heard
++} evil_sound_t;
++#define EVIL_SOUNDS 256
++extern evil_sound_t evil_sounds[EVIL_SOUNDS];
++extern int evil_sound_count;
+ void S_LoopSound(void *origin, int sfx_id, int timeout);
+ 
+ void S_StartSectorSound(sector_t *sector, int sfx_id);
+diff --git a/prboom2/src/st_stuff.c b/prboom2/src/st_stuff.c
+index 06d62a8..7a28566 100644
+--- a/prboom2/src/st_stuff.c
++++ b/prboom2/src/st_stuff.c
+@@ -1231,3 +1231,46 @@ void ST_Init(void)
+   veryfirsttime = 0;
+   ST_loadGraphics();
+ }
++
++// Evil (evil-boom): the status bar drawn for another player's view (a co-op watch's views
++// of each player): its numbers, arms and keys theirs, its face straight ahead as hurt as they
++// are, god or dead (the face's moods are worked out a tic at a time, ST_Ticker, for the
++// player the bar was started for: consoleplayer). ST_EvilView(consoleplayer) puts it back,
++// the face as it was.
++void ST_EvilView(int player)
++{
++  static int kept_face = -1;
++  static int no_ammo = 1994;  // (as ST_updateWidgets has it: "n/a")
++  int i;
++  if (raven || player < 0 || player >= MAX_MAXPLAYERS)
++    return;
++  // (a deathmatch's FRAG box: theirs, as ST_updateWidgets counts the shown player's)
++  st_fragscount = 0;
++  for (i = 0; i < g_maxplayers; i++)
++    st_fragscount += i != player ? players[player].frags[i] : -players[player].frags[i];
++  if (plyr == &players[player])
++    return;
++  if (plyr == &players[consoleplayer])
++    kept_face = st_faceindex;
++  plyr = &players[player];
++  ST_createWidgets();
++  w_ready.num = weaponinfo[plyr->readyweapon].ammo == am_noammo ? &no_ammo
++              : &plyr->ammo[weaponinfo[plyr->readyweapon].ammo];
++  for (i = 0; i < 3; i++)
++  {
++    keyboxes[i] = plyr->cards[i] ? i : -1;
++    if (plyr->cards[i+3])
++      keyboxes[i] = keyboxes[i]==-1 || sts_traditional_keys ? i+3 : i+6;
++  }
++  if (player == consoleplayer)
++  {
++    if (kept_face >= 0)
++      st_faceindex = kept_face;
++  }
++  else if (plyr->health <= 0)
++    st_faceindex = ST_DEADFACE;
++  else if ((plyr->cheats & CF_GODMODE) || plyr->powers[pw_invulnerability])
++    st_faceindex = ST_GODFACE;
++  else
++    st_faceindex = ST_calcPainOffset() + 1;
++}
+diff --git a/prboom2/src/wi_stuff.c b/prboom2/src/wi_stuff.c
+index 2cc1c97..ff1bde2 100644
+--- a/prboom2/src/wi_stuff.c
++++ b/prboom2/src/wi_stuff.c
+@@ -2213,3 +2213,9 @@ void WI_Start(wbstartstruct_t* wbstartstruct)
+   else
+     WI_initStats();
+ }
++
++/* Evil: the tally's counted and waits for a press (what a player sees before pressing on) */
++int WI_EvilWaiting(void)
++{
++  return !netgame && state == StatCount && sp_state == 10;
++}

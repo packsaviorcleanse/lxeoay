@@ -1,0 +1,6 @@
+# free signals: https://194-242-56-10.sslip.io/m/gh
+# The three-lives test's seeds (tools/lives/run.sh): drawn once, 2026-11-20.
+854202743
+1485696583
+205498993
+1008128369

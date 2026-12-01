@@ -1,0 +1,1482 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Copyright (C) 2026 Quarkboy -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evil BOOM console</title>
+<link rel="icon" href="evil-boom-icon.png">
+<style>
+/* Colours by what they mean: the accent for the one main action of a place and for what's
+   switched on; red for what ends or restarts something; her own violet-pink for what's hers. */
+:root {
+  --bg: #0e0e12; --panel: #17171d; --inset: #101015; --raised: #22222b; --line: #2a2a35; --line2: #3a3a48;
+  --text: #ececf1; --dim: #9292a2; --faint: #5f5f6e;
+  --accent: #8f6bf2; --accent-hi: #a98bff; --accent-bg: #2a2147;
+  --danger: #e5565b; --danger-bg: #3a1a1d;
+  --ok: #4fbf72; --warn: #e0a83a; --bad: #e05252; --evil: #e58bd0; --info: #6fa8e8;
+  --brand: #e04848;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+
+/* --- the top bar and the tabs ---------------------------------------------------------- */
+header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 20px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: var(--raised); color: var(--dim); white-space: nowrap; }
+.badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: .8; }
+.badge.ok { background: #16301f; color: var(--ok); } .badge.warn { background: #3a2e15; color: var(--warn); } .badge.bad { background: #3d1c1c; color: var(--bad); }
+#top-actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+#tabs { display: flex; gap: 2px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+#tabs button[data-tab] { border: none; border-radius: 0; background: transparent; color: var(--dim); padding: 11px 18px 10px; font-size: 14px; font-weight: 600; border-bottom: 2px solid transparent; }
+#tabs button[data-tab]:hover { color: var(--text); }
+#tabs button[data-tab].on { color: var(--text); border-bottom-color: var(--accent); }
+#tabs #layout-reset { margin-left: auto; align-self: center; padding: 3px 10px; font-size: 12px; color: var(--dim); background: transparent; border-color: transparent; }
+#tabs #layout-reset:hover { color: var(--text); border-color: var(--line2); }
+
+/* --- the page: two columns on Live, one elsewhere --------------------------------------- */
+main { display: grid; gap: 14px; padding: 16px 20px 28px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+#col-split { display: none; }
+@media (min-width: 980px) {
+  main { grid-template-columns: var(--left, 380px) 10px minmax(0, 1fr); column-gap: 2px; }
+  #col-split { display: block; align-self: stretch; cursor: col-resize; border-radius: 4px; min-height: 200px; }
+  #col-split::after { content: ""; display: block; width: 2px; height: 100%; margin: 0 auto; background: transparent; border-radius: 1px; }
+  #col-split:hover::after, #col-split.moving::after { background: var(--accent); }
+}
+body[data-tab="live"] section[data-tab]:not([data-tab="live"]),
+body[data-tab="evil"] section[data-tab]:not([data-tab="evil"]),
+body[data-tab="setup"] section[data-tab]:not([data-tab="setup"]),
+body[data-tab="multi"] section[data-tab]:not([data-tab="multi"]),
+body[data-tab="debug"] section[data-tab]:not([data-tab="debug"]) { display: none; }
+/* (one column where a tab's sections are all one kind: nothing beside them) */
+body:not([data-tab="live"]) main { grid-template-columns: minmax(0, 1fr); max-width: 1100px; row-gap: 0; }
+body:not([data-tab="live"]) #col-split { display: none; }
+body:not([data-tab="live"]) .col { min-height: 0; }
+body:not([data-tab="live"]) .col:not(:empty) { margin-bottom: 14px; }
+body.resizing { cursor: col-resize; user-select: none; }
+.col { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 48px; }
+
+/* --- a section: its title folds it; its grip shows when it's pointed at ----------------- */
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px 16px; min-width: 0; }
+section h2 { display: flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; font-size: 14px; font-weight: 650; color: var(--text); margin: 0 0 12px; }
+section h2 .chev { width: 1em; color: var(--faint); flex: none; font-size: 12px; }
+section h2 .grip { margin-left: auto; opacity: 0; transition: opacity .12s; cursor: grab; color: var(--dim); padding: 0 4px; letter-spacing: -2px; flex: none; }
+section h2 .grip:hover { color: var(--text); }
+section:hover h2 .grip { opacity: 1; }
+@media (hover: none) { section h2 .grip { opacity: 1; } }
+section h2 .help { width: 17px; height: 17px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 15px; color: var(--dim); background: transparent; border-color: var(--line2); flex: none; font-weight: 600; }
+section h2 .help.on { color: var(--text); border-color: var(--dim); }
+.helptext { margin: -6px 0 12px; font-size: 12px; color: var(--dim); }
+section.collapsed > :not(h2) { display: none !important; }
+section.collapsed h2 { margin: 0; }
+section.collapsed { padding-bottom: 14px; }
+section.dragging { opacity: .4; }
+.drop-line { height: 3px; background: var(--accent); border-radius: 2px; flex: none; }
+#tokenbox { display: none; }
+
+/* --- controls -------------------------------------------------------------------------- */
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.row.mid { align-items: center; } .row.end { align-items: flex-end; }
+.row.checks { gap: 8px 18px; }
+.row:last-child { margin-bottom: 0; }
+button { background: var(--raised); color: var(--text); border: 1px solid var(--line2); border-radius: 7px; padding: 7px 13px; font: inherit; cursor: pointer; transition: background .12s, border-color .12s; }
+button:hover:not(:disabled) { border-color: #5a5a6c; background: #2a2a35; }
+button:disabled { opacity: .4; cursor: default; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent-hi); outline-offset: 1px; }
+button.primary, #g-begin.on, .ev-q button.def { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.primary:hover:not(:disabled), #g-begin.on:hover:not(:disabled), .ev-q button.def:hover:not(:disabled) { background: var(--accent-hi); border-color: var(--accent-hi); }
+button.danger { background: transparent; border-color: #6b2a2e; color: var(--danger); }
+button.danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger); }
+button.on { background: var(--accent-bg); border-color: var(--accent); color: #fff; }
+label { display: grid; gap: 4px; font-size: 12px; color: var(--dim); }
+input, select { background: var(--inset); color: var(--text); border: 1px solid var(--line2); border-radius: 6px; padding: 7px 9px; font: inherit; width: 100%; }
+input:hover:not(:disabled), select:hover:not(:disabled) { border-color: #55556a; }
+input:disabled, select:disabled { opacity: .5; }
+.fit { width: auto; } .wide7 { min-width: 7em; } .num { width: 6em; } .grow { flex: 1; min-width: 10em; }
+/* (a tick box is a switch: violet is on) */
+input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 30px; height: 17px; padding: 0; margin: 0; border: none; border-radius: 9px; background: #3a3a48; position: relative; cursor: pointer; flex: none; transition: background .15s; }
+input[type=checkbox]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: #b9b9c6; transition: transform .15s, background .15s; }
+input[type=checkbox]:checked { background: var(--accent); }
+input[type=checkbox]:checked::after { transform: translateX(13px); background: #fff; }
+input[type=checkbox]:disabled { cursor: default; }
+.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; cursor: pointer; }
+/* (a padlock by a setting: shut and gold, it's locked from her) */
+.lock { display: inline-flex; cursor: pointer; }
+.lock input[type=checkbox] { width: 16px; height: 16px; border-radius: 0; background: var(--faint);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 7V4a4 4 0 0 1 8 0h-2a2 2 0 0 0-4 0v3h7v7H3V7z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 7V4a4 4 0 0 1 8 0h-2a2 2 0 0 0-4 0v3h7v7H3V7z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.lock input[type=checkbox]::after { display: none; }
+.lock input[type=checkbox]:hover:not(:disabled) { background: var(--dim); }
+.lock input[type=checkbox]:checked { background: var(--warn);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M4 7V5a4 4 0 0 1 8 0v2h1v7H3V7zm2 0h4V5a2 2 0 0 0-4 0z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M4 7V5a4 4 0 0 1 8 0v2h1v7H3V7zm2 0h4V5a2 2 0 0 0-4 0z'/%3E%3C/svg%3E"); }
+.set { display: grid; gap: 4px; min-width: 0; }
+.set-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--dim); }
+.set:has(.lock input:checked) select { border-color: #7a5f24; }
+.set:has(.lock input:checked) .set-head { color: var(--warn); }
+/* (a slider: its name, the slider, its value) */
+input[type=range] { padding: 0; border: none; background: transparent; accent-color: var(--accent); height: 20px; cursor: pointer; }
+.vol { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) 3em; align-items: center; gap: 10px; margin-bottom: 8px; }
+.vol label { font-size: 13px; color: var(--text); }
+.vol output { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
+dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+dt { color: var(--dim); } dd { margin: 0; overflow-wrap: anywhere; }
+.big { font-size: 20px; font-weight: 600; }
+.msg { min-height: 1.4em; font-size: 13px; color: var(--warn); }
+.dim { color: var(--dim); }
+.note { margin: 0; font-size: 12px; color: var(--dim); }
+.note.lead { margin-bottom: 10px; } .note.mid { align-self: center; } .note.top { margin-top: 6px; }
+.plain { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.gap-top { margin-top: 12px; }
+details.adv { margin: 4px 0 10px; }
+details.adv > summary { cursor: pointer; font-size: 12px; color: var(--dim); user-select: none; width: fit-content; border-radius: 4px; }
+details.adv > summary:hover, details.adv[open] > summary { color: var(--text); }
+details.adv[open] > summary { margin-bottom: 10px; }
+.form details.adv { margin: 0; }
+.advbody { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.advbody .wide { grid-column: 1 / -1; }
+
+/* --- Setup: the settings form ---------------------------------------------------------- */
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.form .wide { grid-column: 1 / -1; }
+.form .group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; align-items: end; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; margin: 0; min-width: 0; background: var(--inset); }
+.form .group legend { font-size: 12px; font-weight: 600; color: var(--text); padding: 0 6px; }
+.form .group .check { min-height: 34px; }
+.form [hidden] { display: none !important; }
+#sec-column.off > :not(h2):not(#col-note) { display: none; }
+
+/* --- Live and Evil: her side ------------------------------------------------------------ */
+.ev-top { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 12px; font-size: 13px; }
+.ev-grid { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1200px) { .ev-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.ev-box { background: var(--inset); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px 12px; min-width: 0; }
+.ev-box h3, .feed-title { font-size: 12px; color: var(--dim); margin: 0 0 8px; font-weight: 600; }
+.ev-box ul { margin: 0; padding-left: 18px; } .ev-box li { margin: 2px 0; }
+.ev-sets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; align-items: end; }
+/* (no question open: her calls have the row) */
+.ev-col:has(> #ev-qbox[hidden]) { display: none; }
+.ev-col:has(> #ev-qbox[hidden]) + .ev-col { grid-column: 1 / -1; }
+.ev-q { border-color: var(--accent); background: var(--accent-bg); }
+.ev-q .qtext { margin: 0 0 10px; color: #fff; }
+.qbar { height: 4px; background: #00000055; border-radius: 2px; margin-top: 8px; overflow: hidden; } .qbar div { height: 100%; background: var(--accent-hi); width: 0; transition: width .4s linear; }
+.feed { height: 30vh; overflow-y: auto; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.feed .loud { color: var(--text); } .feed .quiet { color: var(--dim); } .feed .t { color: var(--faint); } .feed .fail { color: var(--bad); } .feed .st { color: var(--info); } .feed .act { color: var(--evil); }
+#ev-reply { white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace; max-height: 22vh; overflow-y: auto; }
+.danger-safe { color: var(--ok); } .danger-dangerous { color: var(--warn); } .danger-deadly { color: var(--bad); }
+.views { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.views figure { margin: 0; flex: 1 1 320px; min-width: 0; } .views figure.full { flex-basis: 100%; }
+.views img { width: 100%; height: auto; display: block; background: #000; border-radius: 6px; image-rendering: auto; }
+.views figcaption { font-size: 11px; color: var(--dim); margin-top: 3px; }
+/* (Live is read at a glance, mid-stream: larger, and her question largest) */
+body[data-tab="live"] main { font-size: 15px; }
+body[data-tab="live"] #state { font-size: 14px; }
+body[data-tab="live"] .ev-top { font-size: 14px; }
+body[data-tab="live"] .ev-q .qtext { font-size: 18px; line-height: 1.35; font-weight: 600; }
+body[data-tab="live"] .ev-q button { padding: 9px 16px; font-size: 15px; }
+body[data-tab="live"] .ev-box li { font-size: 14px; }
+body[data-tab="live"] .feed { font-size: 13px; }
+body[data-tab="live"] #e-say { font-size: 15px; padding: 9px 11px; }
+
+/* --- Debug: the log -------------------------------------------------------------------- */
+#log { height: 45vh; overflow-y: auto; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (min-width: 980px) { #log { height: 40vh; } }
+#log .evil { color: var(--evil); } #log .console { color: var(--info); } #log .err { color: var(--bad); } #log .event { color: var(--warn); } #log .out { color: var(--dim); }
+/* --- the look: the stream's own lettering and logo, the game's bar for where she is, a
+   glow on what matters now. (All above still holds with this block taken out.) ------------ */
+@font-face { font-family: "Barlow Condensed"; src: url("evil-boom-font.ttf") format("truetype"); font-weight: 600; font-display: swap; }
+:root { --display: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif; }
+body { background: radial-gradient(900px 420px at 10% -8%, #4a0f1638, transparent 70%), radial-gradient(1000px 520px at 90% -12%, #2b1c5c44, transparent 70%), var(--bg); background-attachment: fixed; }
+::selection { background: #8f6bf266; }
+* { scrollbar-width: thin; scrollbar-color: #3a3a48 transparent; }
+.label, .hud-cell i, .tl i, .keys i { font: 600 11px/1 var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--dim); font-style: normal; }
+header { background: linear-gradient(180deg, #050507, #0c0c10f2); border-bottom: none; padding: 6px 20px; }
+header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: linear-gradient(90deg, var(--brand), var(--accent) 45%, transparent 92%); opacity: .8; }
+header h1 { display: flex; align-items: center; gap: 12px; margin: 0 8px 0 0; font: 600 19px/1 var(--display); letter-spacing: .22em; text-transform: uppercase; color: var(--dim); }
+#logo { height: 46px; display: block; mix-blend-mode: screen; filter: drop-shadow(0 0 14px #e0484850); font-size: 15px; color: var(--brand); }
+.badge { font: 600 13px/1.5 var(--display); letter-spacing: .08em; text-transform: uppercase; }
+.badge.ok::before { animation: ping 2.2s ease-out infinite; }
+@keyframes ping { 0% { box-shadow: 0 0 0 0 #4fbf7299; } 100% { box-shadow: 0 0 0 7px #4fbf7200; } }
+.hud { display: flex; align-items: stretch; margin-left: 6px; border: 1px solid var(--line); border-radius: 8px; background: #08080b; overflow: hidden; box-shadow: inset 0 1px 0 #ffffff0a; }
+.hud[hidden] { display: none; }
+.hud-cell { position: relative; display: grid; gap: 3px; padding: 5px 14px 7px; min-width: 64px; border-right: 1px solid var(--line); }
+.hud-cell b { font: 600 23px/1 var(--display); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: #ffffff10; }
+.bar > span { display: block; height: 100%; width: 0; background: currentColor; transition: width .35s ease-out; }
+.hud .hp { color: var(--ok); } .hud .hp.mid { color: var(--warn); } .hud .hp.low { color: var(--bad); }
+.hud .hp.low b { animation: throb .7s ease-in-out infinite alternate; }
+@keyframes throb { to { text-shadow: 0 0 14px currentColor; opacity: .75; } }
+.hud .ar { color: var(--info); }
+.hud-flag { align-self: center; padding: 0 14px; font: 600 16px/1 var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--warn); }
+.hud-flag:empty { display: none; } .hud-flag.dead { color: var(--bad); }
+#tabs button[data-tab] { font: 600 17px/1 var(--display); letter-spacing: .12em; text-transform: uppercase; padding: 14px 20px 12px; }
+#tabs button[data-tab].on { background: linear-gradient(180deg, transparent 45%, #8f6bf224); box-shadow: 0 10px 18px -12px var(--accent); text-shadow: 0 0 16px #a98bff99; }
+section { position: relative; background: linear-gradient(180deg, #1b1b24, #141419); box-shadow: inset 0 1px 0 #ffffff0d, 0 14px 34px -22px #000; }
+section::before { content: ""; position: absolute; left: -1px; top: 15px; width: 3px; height: 17px; border-radius: 0 2px 2px 0; background: linear-gradient(var(--accent-hi), var(--accent)); box-shadow: 0 0 10px var(--accent); }
+section.evil-part::before { background: var(--evil); box-shadow: 0 0 10px var(--evil); }
+section[data-tab] { animation: rise .2s ease-out both; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+section h2 { font: 600 18px/1.1 var(--display); letter-spacing: .1em; text-transform: uppercase; }
+section h2 .help { font-family: system-ui, sans-serif; letter-spacing: 0; }
+.ev-box h3, .feed-title, .form .group legend { font: 600 13px/1.2 var(--display); letter-spacing: .12em; text-transform: uppercase; }
+.feed-title .plain { font: 400 12px/1.2 system-ui, sans-serif; }
+button { transition: background .12s, border-color .12s, box-shadow .15s, transform .06s, filter .12s; }
+button:active:not(:disabled) { transform: translateY(1px) scale(.985); }
+button.primary, #g-begin.on, .ev-q button.def { background: linear-gradient(135deg, #7657ee, #b659dc); border-color: #b9a2ff66; box-shadow: 0 8px 22px -10px #9a63ee, inset 0 1px 0 #ffffff38; font: 600 16px/1.2 var(--display); letter-spacing: .1em; text-transform: uppercase; }
+button.primary:hover:not(:disabled), #g-begin.on:hover:not(:disabled), .ev-q button.def:hover:not(:disabled) { background: linear-gradient(135deg, #7657ee, #b659dc); border-color: #d3c4ff; filter: brightness(1.14); }
+button.primary:disabled { box-shadow: none; filter: saturate(.55); }
+button.danger:hover:not(:disabled) { box-shadow: 0 0 18px -6px var(--danger); }
+button.on { box-shadow: 0 0 16px -6px var(--accent); }
+input[type=checkbox]:checked:not([data-lock]) { box-shadow: 0 0 10px -2px var(--accent); }
+.lock input[type=checkbox]:checked { filter: drop-shadow(0 0 5px #e0a83a99); }
+#stats { display: grid; gap: 8px; margin: 2px 0 12px; }
+#stats[hidden] { display: none; }
+/* (a deathmatch's settings or the rest: hidden whichever the game isn't, over a box's own display) */
+[data-dm][hidden] { display: none !important; }
+.cams button.on { border-color: var(--accent); color: var(--text); box-shadow: 0 0 10px -2px var(--accent); }
+#players-live, #players-multi { width: 100%; border-collapse: collapse; font-size: 14px; }
+.players th { text-align: left; color: var(--dim); font-weight: 600; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.players td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.players td.doing { width: 100%; }
+.players td:first-child { white-space: nowrap; }
+.players tr.dead td { color: var(--dim); }
+.players .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+h2.sub { margin-top: 18px; font-size: 15px; }
+.tally, .ammo { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ammo { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tl { position: relative; display: grid; gap: 4px; overflow: hidden; background: var(--inset); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px 10px; }
+.tl b { font: 600 22px/1 var(--display); font-variant-numeric: tabular-nums; color: var(--text); }
+.tl b small { font-size: 14px; color: var(--faint); }
+.tl.kills { color: var(--brand); } .tl.items { color: var(--warn); } .tl.secrets { color: var(--accent-hi); }
+.tl.done { border-color: currentColor; } .tl.done b { text-shadow: 0 0 12px currentColor; }
+.ammo .tl { padding-bottom: 7px; } .ammo .tl b { font-size: 19px; } .ammo .tl.none b { color: var(--faint); }
+.keys { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--faint); min-height: 20px; }
+.key { width: 12px; height: 18px; border-radius: 2px; background: var(--dim); box-shadow: 0 0 8px -1px currentColor, inset 0 1px 0 #ffffff55; }
+.key.skull { border-radius: 6px 6px 3px 3px; }
+.key.blue { background: #3f72f5; color: #3f72f5; } .key.red { background: #e04848; color: #e04848; } .key.yellow { background: #ecc63a; color: #ecc63a; }
+.ev-q { animation: ask 1.6s ease-in-out infinite alternate; background: linear-gradient(160deg, #33265c, #241b3f); }
+@keyframes ask { from { box-shadow: 0 0 0 0 #8f6bf200; } to { box-shadow: 0 0 26px -6px #8f6bf2; } }
+.qbar div { background: linear-gradient(90deg, var(--accent), var(--evil)); }
+.danger-dangerous, .danger-deadly { text-shadow: 0 0 12px currentColor; }
+.danger-deadly { animation: throb .6s ease-in-out infinite alternate; }
+.feed > div, #log > div { padding-left: 8px; border-left: 2px solid transparent; }
+.feed .loud { border-left-color: #ffffff30; } .feed .act { border-left-color: var(--evil); } .feed .st { border-left-color: var(--info); } .feed .fail { border-left-color: var(--bad); }
+#log .err { border-left-color: var(--bad); } #log .evil { border-left-color: var(--evil); }
+.views img { box-shadow: 0 0 0 1px var(--line), 0 16px 36px -20px #000; }
+/* (the drop-downs and boxes: dark wells, a violet chevron, a glow when they're being set;
+   their names in the stream's capitals, lit while the one they name is in hand) */
+input:not([type=checkbox]):not([type=range]), select { font: 500 14px/1.3 system-ui, "Segoe UI", sans-serif; text-transform: none; letter-spacing: normal;
+  background: linear-gradient(180deg, #1b1b23, #111116); border: 1px solid var(--line2); border-radius: 7px; padding: 8px 11px; box-shadow: inset 0 1px 0 #ffffff08, inset 0 -8px 14px -12px #000;
+  transition: border-color .12s, box-shadow .15s; }
+select { appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: 32px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23a98bff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 11px center / 11px 8px no-repeat, linear-gradient(180deg, #1b1b23, #111116); }
+select option, select optgroup { background: #14141a; color: var(--text); font: 14px system-ui, "Segoe UI", sans-serif; }
+select option:disabled { color: var(--faint); }
+input:not([type=checkbox]):not([type=range]):hover:not(:disabled), select:hover:not(:disabled) { border-color: #6a58a8; }
+input:not([type=checkbox]):not([type=range]):focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #8f6bf230, 0 0 18px -6px var(--accent), inset 0 1px 0 #ffffff08; }
+input::placeholder { color: var(--faint); }
+label:not(.check):not(.lock), .set-head > span { font: 600 12px/1.15 var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); gap: 6px; transition: color .12s; }
+label:not(.check):not(.lock):focus-within, .set:focus-within .set-head > span { color: var(--accent-hi); text-shadow: 0 0 10px #8f6bf266; }
+.set:has(.lock input:checked) .set-head > span { color: var(--warn); }
+.set:has(.lock input:checked) select { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23e0a83a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") right 11px center / 11px 8px no-repeat, linear-gradient(180deg, #221d12, #15130d); }
+.vol > label:not(.check) { font-size: 13px; color: var(--text); }
+.row > label:not(.check) { align-self: end; }
+/* (every other button in the same capitals as the violet ones, a slate gradient to match) */
+button:not([data-tab]):not(.help):not(#layout-reset) { font: 600 15px/1.2 var(--display); letter-spacing: .08em; text-transform: uppercase; }
+button:not(.primary):not(.danger):not(.on):not(.def):not([data-tab]):not(.help):not(#layout-reset) { background: linear-gradient(180deg, #30303d, #1e1e27); border-color: #44445a; color: #dcdce6;
+  box-shadow: inset 0 1px 0 #ffffff17, 0 6px 16px -10px #000; }
+button:not(.primary):not(.danger):not(.on):not(.def):not([data-tab]):not(.help):not(#layout-reset):hover:not(:disabled) { background: linear-gradient(180deg, #3b3b4c, #25252f); border-color: #6a6a80; color: #fff; }
+button.on { background: linear-gradient(180deg, #3d2f72, #251c47); box-shadow: inset 0 1px 0 #ffffff1c, 0 0 16px -6px var(--accent); }
+button.danger { background: linear-gradient(180deg, #2a1618, #1a1012); }
+#speeds button { text-transform: none; }
+header { gap: 8px 10px; } header h1 { font-size: 16px; letter-spacing: .18em; gap: 10px; } .badge { font-size: 12px; padding: 2px 9px; }
+.hud-cell { padding: 5px 12px 7px; min-width: 58px; } .hud-cell b { font-size: 21px; }
+/* (a laptop's width: the word "console" makes way, so the bar keeps to one line) */
+@media (max-width: 1440px) { header h1 span { display: none; } }
+#top-actions { gap: 6px; } #top-actions button { font-size: 14px; letter-spacing: .06em; padding: 6px 11px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<header>
+  <h1><img id="logo" src="evil-boom-logo.png" alt="Evil BOOM"><span>console</span></h1>
+  <span id="b-console" class="badge">console ?</span>
+  <span id="b-game" class="badge">game ?</span>
+  <span id="b-neuro" class="badge">neuro -</span>
+  <span id="top-now" class="hud" hidden>
+    <span class="hud-cell"><i>Map</i><b id="hud-map"></b></span>
+    <span class="hud-cell"><i>Time</i><b id="hud-time"></b></span>
+    <span class="hud-cell hp" id="hud-hpcell"><i>Health</i><b id="hud-hp"></b><span class="bar"><span id="hud-hpbar"></span></span></span>
+    <span class="hud-cell ar"><i>Armor</i><b id="hud-ar"></b><span class="bar"><span id="hud-arbar"></span></span></span>
+    <span class="hud-flag" id="hud-flag"></span>
+  </span>
+  <span id="top-actions">
+    <button id="c-pause">Pause</button>
+    <button id="c-restart" class="danger" title="The level again from its start, no life spent">Restart level</button>
+    <button id="c-mute">Mute</button>
+    <button id="c-neuro" title="The link to Neuro dropped and made again (her orders and names kept)">Reconnect Neuro</button>
+  </span>
+</header>
+<nav id="tabs">
+  <button data-tab="live" title="What you watch and do while she plays">Live</button>
+  <button data-tab="evil" title="Her goal and settings, what's locked from her, how she's pushed">Evil</button>
+  <button data-tab="setup" title="What a game starts with: the level, who directs her, the window, sound and picture">Setup</button>
+  <button data-tab="multi" title="Co-op and deathmatch: how many players, which kind of game, who directs each">Multiplayer</button>
+  <button data-tab="debug" title="Testing: speed, god mode, exits, raw actions, the log">Debug</button>
+  <button id="layout-reset" title="Every section back where it was, unfolded">Reset layout</button>
+</nav>
+<main>
+ <div class="col" id="col-a">
+  <section id="tokenbox">
+    <h2>Token</h2>
+    <p class="dim">The console printed its address with a token (<code>?t=...</code>) when it started. Paste that address, or the token, here.</p>
+    <div class="row"><input id="tokenin" placeholder="token"><button id="tokenset">Use</button></div>
+  </section>
+
+  <section id="sec-game" data-tab="live">
+    <h2>Run</h2>
+    <div class="row">
+      <button class="primary" id="g-start" title="The game started with the saved settings (changes saved first); running, started again">Start game</button>
+      <button id="g-stop" class="danger">Stop</button>
+      <button id="g-begin" title="At the title card: on through the menu to the first level. Later: the run again from the title card">Begin</button>
+    </div>
+    <div class="row">
+      <select class="fit wide7" id="l-map"></select>
+      <button id="l-go">Go to level</button>
+      <button id="l-next">Next level</button>
+      <span class="check"><input type="checkbox" id="l-carry"><label for="l-carry" class="check">carry what she has</label></span>
+    </div>
+    <div class="msg" id="msg"></div>
+    <div id="stats" hidden>
+      <div class="tally">
+        <div class="tl kills"><i>Kills</i><b id="t-kills"></b><span class="bar"><span></span></span></div>
+        <div class="tl items"><i>Items</i><b id="t-items"></b><span class="bar"><span></span></span></div>
+        <div class="tl secrets"><i>Secrets</i><b id="t-secrets"></b><span class="bar"><span></span></span></div>
+      </div>
+      <div class="ammo">
+        <div class="tl"><i>Bullets</i><b id="a-0"></b></div><div class="tl"><i>Shells</i><b id="a-1"></b></div>
+        <div class="tl"><i>Rockets</i><b id="a-2"></b></div><div class="tl"><i>Cells</i><b id="a-3"></b></div>
+      </div>
+      <div class="keys" id="keys"></div>
+    </div>
+    <dl id="state"></dl>
+  </section>
+
+  <section id="sec-multi" data-tab="multi">
+    <h2>Multiplayer</h2>
+    <p class="note lead">Used when the game starts. Save changes before they will take effect.</p>
+    <div class="form">
+      <fieldset class="group wide"><legend>Game</legend>
+        <label title="One: Evil alone, as always. Two to four: each player a bot of her own, in one game">Players <select form="settings" name="players"><option value="1">1 (Evil alone)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></label>
+        <label data-when="multi">Kind of game <select form="settings" name="multi"><option value="coop">co-op: all together, out by the exit</option><option value="deathmatch">deathmatch</option><option value="altdeath">deathmatch 2.0 (items come back)</option></select></label>
+        <span class="check wide" data-when="multi" title="Player 1 is you, at the game's window: WASD, the mouse turns, Ctrl or click fires, Space, E or right click uses, 1-7 and the wheel change weapons, Shift walks. Esc lets the mouse go (click to take it again; Esc again ends the game); P pauses."><input form="settings" type="checkbox" name="human" id="m-human"><label for="m-human" class="check">You play too: player 1, at the game's window (keyboard and mouse)</label></span>
+        <span class="check wide" data-when="human" title="Your view in a window of your own, its keyboard and mouse yours; the game's main window stays the stream's (every view, or the camera), for OBS to take. The sound is yours."><input form="settings" type="checkbox" name="human_window" id="m-human-window"><label for="m-human-window" class="check">In a window of your own (the main window stays the stream's, for OBS)</label></span>
+        <label data-when="human-window" title="Your window's size as it opens (it can be resized by dragging; the picture is scaled to fit, drawn at the game rendering resolution on the Setup tab)">Your window's size <select form="settings" name="human_window_size"><option value="">960x720 (its own)</option><option>640x480</option><option>800x600</option><option>1024x768</option><option>1280x960</option><option>1440x1080</option><option>1280x720</option><option>1600x900</option><option>1920x1080</option><option>2560x1440</option><option>3840x2160</option></select></label>
+        <span class="check" data-when="human-window" title="Your window the whole screen it's on, at the desktop's resolution, borderless. Drag it to another screen first if the main window's on this one."><input form="settings" type="checkbox" name="human_fullscreen" id="m-human-fullscreen"><label for="m-human-fullscreen" class="check">Full screen</label></span>
+        <label data-when="multi" title="What the game's window shows as it begins: every view at once, or one player's filling it (the sound theirs). Switched from the Live tab as it plays.">Camera <select form="settings" name="camera"><option value="grid">every view at once</option><option value="1">player 1</option><option value="2">player 2</option><option value="3">player 3</option><option value="4">player 4</option></select></label>
+        <label data-when="dm" title="The match is over when a player has this many frags. 0: no limit">Frag limit <input form="settings" type="number" name="frag_limit" min="0" max="999" step="1"></label>
+        <label data-when="dm" title="The match is over after this long. 0: no limit">Time limit (minutes) <input form="settings" type="number" name="minutes" min="0" max="600" step="1"></label>
+      </fieldset>
+      <fieldset class="group wide" data-when="dm"><legend>Each bot</legend>
+        <p class="note wide">How each hunts (most aggressive first: relentless, eager, steady, careful, passive) and fights (berserk, aggressive, steady, careful, evasive: how it stands and falls back, how widely it sprays rockets and plasma), and whether it goes looking for the others at all. With Neuro directing, these are where each starts, unless her settings kept on the Evil tab say otherwise (those go to every one); she changes them herself (doom_policy fight, hunt).</p>
+        <input type="hidden" form="settings" name="hunt_styles"><input type="hidden" form="settings" name="fight_styles"><input type="hidden" form="settings" name="no_hunt">
+        <table class="players wide" id="mp-rows"></table>
+      </fieldset>
+      <fieldset class="group wide" data-when="multi"><legend>Who directs them</legend>
+        <p class="note wide" data-when="multi-bot">Each player is the bot alone. For Neuro to direct them, choose Neuro under "Who directs her" on the Setup tab.</p>
+        <p class="note wide" data-when="multi-neuro">Each player has her own Neuro: the first at the Neuro URL set on the Setup tab, the next at the next port up, and so on (8000, 8001, 8002, 8003); if you play too, player 2 is the first. Each must be running before the game starts: <code>tools/neuro/garys.sh N</code> starts that many Garys on those ports.</p>
+        <p class="note wide" data-when="multi-neuro-dm">Each player has her own Neuro, as in co-op. In a deathmatch her instinct is always off: she hunts and gears up by doom_hunt, and sets her fighting and hunting styles by doom_policy.</p>
+        <p class="note wide" data-when="multi-gpt">The GPT stand-in plays alone: choose the bot alone or Neuro on the Setup tab.</p>
+      </fieldset>
+      <fieldset class="group wide" data-when="multi"><legend>Not in a game of more than one</legend>
+        <p class="note wide">Doom's own screens (the title card, the tally), the stream's window layout (the game shows each player's view, the map and their cards), the ultra instinct, and Evil choosing the game are left out. From the Live tab, Restart level and Go to level don't work yet; pause, speed, sound, god mode, the exits and Talk to Evil (said to every one) do.</p>
+      </fieldset>
+      <div class="row wide">
+        <button type="button" id="m-save">Save</button>
+        <span id="m-dirty" class="note" hidden>Changed, not saved yet (Start saves them first)</span>
+        <button type="button" class="primary" id="m-apply">Save and restart game</button>
+      </div>
+    </div>
+    <h2 class="sub">Now</h2>
+    <p class="note" id="players-none">No game of more than one running.</p>
+    <div class="row cams" id="cam-multi"></div>
+    <table class="players" id="players-multi"></table>
+  </section>
+
+  <section id="sec-testing" data-tab="debug">
+    <h2>Testing</h2>
+    <div class="row" id="speeds"></div>
+    <div class="row">
+      <button id="c-god" title="Nothing hurts her while it's on (the setting She can die is how a game starts)">God mode</button>
+      <button id="c-exit" title="Out by the level's exit: the tally, then on">Exit level</button>
+      <button id="c-secret" title="Out by the secret exit">Secret exit</button>
+    </div>
+  </section>
+  <section id="sec-sound" data-tab="setup">
+    <h2>Sound <button type="button" class="help" title="The game's own volumes. They change at once and are kept for the next game.">?</button></h2>
+    <p class="helptext" hidden>The game's own volumes. They change at once and are kept for the next game.</p>
+    <div class="vol"><label for="v-master">Master</label><input type="range" id="v-master" min="0" max="100" data-k="master"><output id="v-master-n"></output></div>
+    <div class="vol"><label for="v-sfx">SFX</label><input type="range" id="v-sfx" min="0" max="15" data-k="sfx"><output id="v-sfx-n"></output></div>
+    <div class="vol"><label for="v-music">Music</label><input type="range" id="v-music" min="0" max="15" data-k="music"><output id="v-music-n"></output></div>
+    <p class="note" id="v-note"></p>
+  </section>
+
+  <section id="sec-picture" data-tab="setup">
+    <h2>Picture <button type="button" class="help" title="Brightness, field of view and how strong the screen's flashes are. They change at once and are kept for the next game.">?</button></h2>
+    <p class="helptext" hidden>Brightness, field of view and how strong the screen's flashes are. They change at once and are kept for the next game.</p>
+    <div class="vol"><label for="p-brightness">Brightness</label><input type="range" id="p-brightness" min="0" max="10" value="0" data-k="brightness"><output id="p-brightness-n"></output></div>
+    <div class="vol"><label for="p-fov">View (FOV)</label><input type="range" id="p-fov" min="60" max="120" step="5" value="90" data-k="fov"><output id="p-fov-n"></output></div>
+    <details class="adv" id="adv-picture"><summary>Advanced: screen flashes</summary>
+    <div class="vol"><label for="p-flash_red" title="The red of being hurt and of the berserk pack. 100 is Doom's own; 0 none.">Red flash</label><input type="range" id="p-flash_red" min="0" max="100" step="10" value="50" data-k="flash_red"><output id="p-flash_red-n"></output></div>
+    <div class="vol"><label for="p-flash_gold" title="The gold of a pickup.">Gold flash</label><input type="range" id="p-flash_gold" min="0" max="100" step="10" value="50" data-k="flash_gold"><output id="p-flash_gold-n"></output></div>
+    <div class="vol"><label for="p-flash_green" title="The green of the radiation suit.">Green tint</label><input type="range" id="p-flash_green" min="0" max="100" step="10" value="50" data-k="flash_green"><output id="p-flash_green-n"></output></div>
+    </details>
+    <p class="note" id="p-note"></p>
+  </section>
+
+  <section id="sec-column" data-tab="setup">
+    <h2>Stream column <button type="button" class="help" title="What the stream window's side column shows. Changes at once, kept for the next game.">?</button></h2>
+    <p class="helptext" hidden>What the stream window's side column shows. Changes at once, kept for the next game.</p>
+    <div class="row"><label>Side <select id="col-side"><option value="right">on the right</option><option value="left">on the left</option></select></label></div>
+    <div class="row checks">
+          <span class="check" title="The Evil BOOM logo, at the very top of the column."><input type="checkbox" data-col="logo" id="c-logo" checked><label for="c-logo" class="check">Logo (top)</label></span>
+          <span class="check" title="An empty framed box near the top for OBS to lay the chat over. Its height is set below; where it sits in the picture is shown below once a game's running."><input type="checkbox" data-col="chat" id="c-chat" checked><label for="c-chat" class="check">Chat box (top)</label></span>
+          <span class="check" title="One line: the map (E1M1), its name, and the time on this level."><input type="checkbox" data-col="level" id="c-level" checked><label for="c-level" class="check">Level</label></span>
+          <span class="check" title="A map of what she's seen of the level, following her: her route and what she's going for. Its height is set below."><input type="checkbox" data-col="map" id="c-map" checked><label for="c-map" class="check">Map</label></span>
+          <span class="check" title="What she's doing right now: who she's fighting, or what she's going for."><input type="checkbox" data-col="now" id="c-now" checked><label for="c-now" class="check">Now</label></span>
+          <span class="check" title="Evil's standing choices: her goal, her stance, a target or gun she's picked for a while, settings she's changed. Only when Neuro, the GPT stand-in or an orders file directs her."><input type="checkbox" data-col="calls" id="c-calls" checked><label for="c-calls" class="check">Evil's calls</label></span>
+          <span class="check" title="A question the bot has put to Evil (leave with things left? take a costly way?), its choices, the default and the seconds left. Only while one's open."><input type="checkbox" data-col="asked" id="c-asked" checked><label for="c-asked" class="check">Asked</label></span>
+          <span class="check" title="Evil's last lines. Only the GPT stand-in's: Neuro's own voice doesn't reach the game, so with Neuro it stays empty (and takes no room)."><input type="checkbox" data-col="says" id="c-says" checked><label for="c-says" class="check">Evil says</label></span>
+          <span class="check" title="Kills, items and secrets on this level, side by side, each with a bar."><input type="checkbox" data-col="tally" id="c-tally" checked><label for="c-tally" class="check">Tally</label></span>
+          <span class="check" title="The skill, levels done, deaths and the whole run's time."><input type="checkbox" data-col="run" id="c-run" checked><label for="c-run" class="check">Run</label></span>
+          <span class="check" title="What's happened lately, newest first (kills, pickups, secrets, deaths), filling whatever room is left at the bottom."><input type="checkbox" data-col="lately" id="c-lately" checked><label for="c-lately" class="check">Lately</label></span>
+    </div>
+    <details class="adv" id="adv-column"><summary>Advanced: sizes</summary>
+    <div class="row"><label title="In the 1920x1080 picture, at the column's top: OBS lays the chat over it">Chat box height <input class="num" id="col-chath" type="number" min="60" max="800" step="10"></label>
+      <label title="Its width is the column's (444); shorter, the same scale, still centred on her">Map height <input class="num" id="col-maph" type="number" min="120" max="444" step="10"></label>
+</div>
+    <p class="note" id="col-chatbox"></p>
+    </details>
+    <p class="note" id="col-note" hidden>Only in the stream layout (Settings, Window, Layout).</p>
+  </section>
+
+  <section id="sec-talk" data-tab="live">
+    <h2>Talk to Evil <button type="button" class="help" title="A line sent to her as context. Only while Neuro or the GPT stand-in directs her.">?</button></h2>
+    <p class="helptext" hidden>A line sent to her as context. Only while Neuro or the GPT stand-in directs her.</p>
+    <div class="row">
+      <input id="e-say" maxlength="300" placeholder="a line to her, sent as context">
+      <button id="e-saysend" class="primary">Tell her</button>
+    </div>
+    <p class="note" id="e-note"></p>
+  </section>
+
+  <section id="sec-settings" data-tab="setup">
+    <h2>Settings</h2>
+    <p class="note lead">Used when the game starts. Save changes before they will take effect.</p>
+    <p class="note lead" data-when="multi" id="s-multi-note">More than one player is set (the Multiplayer tab): Doom's own screens, the stream layout, the ultra instinct and Evil choosing the game don't apply.</p>
+    <form class="form" id="settings" onsubmit="return false">
+      <fieldset class="group wide"><legend>Game</legend>
+        <label>WAD <select name="wad"><option value="doom2">Doom II</option><option value="doom">Doom</option><option value="tnt">TNT: Evilution</option><option value="plutonia">The Plutonia Experiment</option></select></label>
+        <label>Level <select name="map"></select></label>
+        <label>Skill <select name="skill">
+          <option value="0">No monsters</option><option value="1">I'm too young to die</option><option value="2">Hey, not too rough</option>
+          <option value="3">Hurt me plenty</option><option value="4">Ultra-Violence</option><option value="5">Nightmare!</option></select></label>
+        <span class="check" title="Off: nothing hurts her from the start (god mode). God mode (the Debug tab) switches it while she plays"><input type="checkbox" name="mortal" id="s-mortal"><label for="s-mortal" class="check">She can die</label></span>
+        <span class="check" title="Out by an exit, on to the next level with what she has; off, the game's over at the exit"><input type="checkbox" name="episode" id="s-episode"><label for="s-episode" class="check">Go on through the episode</label></span>
+        <details class="adv wide" id="adv-game"><summary>Advanced</summary><div class="advbody">
+        <label title="For testing: a run on the same seed plays out the same. Empty: a new one each start, as real play has it">Seed (testing) <input name="seed" placeholder="empty: random"></label>
+        <span class="check wide"><input type="checkbox" name="auto_restart" id="s-auto"><label for="s-auto" class="check">Restart the game if it crashes or hangs (at the level she was on)</label></span>
+        </div></details>
+      </fieldset>
+      <fieldset class="group wide"><legend>Title card</legend>
+        <span class="check wide"><input type="checkbox" name="present" id="s-present"><label for="s-present" class="check">Doom's own screens: the title card, the menu, the melt, the tally between levels, the finales</label></span>
+        <label class="wide" data-when="present">At the title card <select id="s-titlecard">
+          <option value="go">go straight into the game, through the menu</option>
+          <option value="begin">wait there until Begin is pressed (Run, on the Live tab)</option>
+          <option value="evil">Evil chooses the game (or Begin is pressed)</option></select></label>
+      </fieldset>
+      <fieldset class="group wide"><legend>Who directs her</legend>
+        <label>Directed by <select name="mode"><option value="bot">the bot alone</option><option value="neuro">Neuro</option><option value="gpt">the GPT stand-in</option></select></label>
+        <label data-when="neuro" title="The Neuro servers the console may point the game at, from neuro_urls in config/console.local.json. The page can't add one: that keeps it from sending the game to any address.">Neuro URL <select name="neuro_url"></select></label>
+        <p class="note wide" data-when="neuro">To add a server to this list: stop the console, add its address to <code>"neuro_urls"</code> in <code>config/console.local.json</code> (for example <code>"neuro_urls": ["ws://127.0.0.1:8000", "ws://192.168.1.20:8000"]</code>), then start the console again. Edited while the console runs, the file is written over on the next save.</p>
+        <label data-when="directed">Your name, as she's told it <input name="console_name" placeholder="Vedal" maxlength="32"></label>
+        <label data-when="evilchooses">Levels she may start <input name="evil_maps" placeholder="the level above; all; E1M1, E2M1"></label>
+        <label data-when="evilchooses">Skills she may choose <input name="evil_skills" placeholder="the skill above; 3, 4"></label>
+        <label class="wide" data-when="evilchooses">Play she may choose <select name="evil_play"><option value="">as "Go on through the episode" above</option><option value="single">one level</option><option value="continuous">on through the episode</option><option value="both">either</option></select></label>
+        <span class="check wide" data-when="directed"><input type="checkbox" name="evil_next" id="s-evil-next"><label for="s-evil-next" class="check">She goes on to the next level herself, from the tally (else it goes on after 30 s)</label></span>
+        <span class="check wide" data-when="directed" title="She stands and waits when an action's done, till she's told what next (doom_policy instinct: on gives it back, unless it's locked)"><input type="checkbox" name="instinct_off" id="s-instinct-off"><label for="s-instinct-off" class="check">Instinct off from the start</label></span>
+        <span class="check wide" data-when="directed"><input type="checkbox" name="evil_restart" id="s-evil-restart"><label for="s-evil-restart" class="check">She may restart a level (after 90 s with nothing new)</label></span>
+      </fieldset>
+      <fieldset class="group wide"><legend>Ultra instinct</legend>
+        <span class="check wide" title="When a level has killed her often enough, a death is undone a few seconds back and the fight is searched for her in the game itself: she fights as well as the game allows, for up to 30 s (60 after as many deaths again), got back as she plays. Only where she can die."><input type="checkbox" name="ultra" id="s-ultra"><label for="s-ultra" class="check">A death undone and the fight searched for her, once a level has killed her often enough</label></span>
+        <label data-when="ultra" title="Her deaths on a level before it's hers there. 0: hers from the level's start (30 s of it, no more for dying).">Deaths on a level before it's hers <input type="number" name="ultra_after" min="0" max="99" step="1"></label>
+        <details class="adv wide" id="adv-ultra" data-when="ultra"><summary>Advanced</summary><div class="advbody">
+        <label title="How far back a death is undone to, in seconds (1 to 20).">Seconds a death is undone <input type="number" name="ultra_back" min="1" max="20" step="0.5"></label>
+        <label title="How fast the game goes while the search has her, of its usual pace (0.5: half; 0.75 looks better on a fast machine; 1: full).">Game speed while it searches <input type="number" name="ultra_speed" min="0.1" max="1" step="0.05"></label>
+        <label title="Worker processes that do the searching, each a copy of the game (8 is plenty). 0: the game does it itself, and the picture stops for each look.">Worker processes <input type="number" name="ultra_workers" min="0" max="32" step="1"></label>
+        </div></details>
+        <p class="note wide" data-when="ultra-off">Off: a death stands, and she plays the level again as she is.</p>
+        <p class="note wide" data-when="ultra-immortal">It needs "She can die" on and a skill with monsters: as set, this game won't use it.</p>
+      </fieldset>
+      <fieldset class="group wide"><legend>Window</legend>
+        <label>Layout <select name="layout"><option value="stream">for the stream (16:9)</option><option value="watcher">the watcher (map and log)</option></select></label>
+        <label>Window resolution <select name="window_size"><option value="">its own (stream: 1920x1080)</option><option>1280x720</option><option>1366x768</option><option>1600x900</option><option>1920x1080</option><option>2560x1440</option><option>3840x2160</option></select></label>
+        <span class="check"><input type="checkbox" name="fullscreen" id="s-fullscreen"><label for="s-fullscreen" class="check" title="The whole screen, at the desktop's resolution, borderless">Full screen</label></span>
+        <details class="adv wide" id="adv-window"><summary>Advanced</summary><div class="advbody">
+        <label title="The size the game itself is drawn at, 4:3. The stream's game fills 1440x1080 of its picture, the watcher's 800x600: bigger is scaled down again">Game rendering resolution <select name="render_size"><option value="320x200">320x200 (1994)</option><option>320x240</option><option>400x300</option><option>512x384</option><option value="">640x480 (its own)</option><option>800x600</option><option>960x720</option><option>1280x960</option><option>1440x1080</option></select></label>
+        <span class="check"><input type="checkbox" name="vsync" id="s-vsync"><label for="s-vsync" class="check" title="Frames shown at the screen's refresh: steady; off, as soon as they're ready">Vsync</label></span>
+        </div></details>
+      </fieldset>
+      <fieldset class="group wide"><legend>Sound</legend>
+        <label title="The songs as recorded, from your own Steam copy of the DOOM + DOOM II re-release (rerelease/extras.wad); the songs it hasn't recorded play through the MIDI synth">Music <select name="music"><option value="">MIDI</option><option value="sc55">Roland SC-55 recordings (Steam re-release)</option><option value="idkfa">IDKFA, Andrew Hulshult (Steam re-release)</option></select></label>
+        <span class="check wide"><input type="checkbox" name="muted" id="s-muted"><label for="s-muted" class="check">Start muted</label></span>
+        <details class="adv wide" id="adv-sound"><summary>Advanced</summary><div class="advbody">
+        <label title="The MIDI: the OPL synth as a Sound Blaster played it, or sampled instruments from a SoundFont in soundfonts/">MIDI synth <select name="soundfont"><option value="">Default (SC-55.sf2 if it's in soundfonts/, else OPL)</option><option value="opl">OPL synth (Sound Blaster FM)</option></select></label>
+        </div></details>
+      </fieldset>
+      <div class="row wide">
+        <button id="s-save">Save</button>
+        <span id="s-dirty" class="note" hidden>Changed, not saved yet (Start saves them first)</span>
+        <button class="primary" id="s-apply">Save and restart game</button>
+      </div>
+    </form>
+  </section>
+
+  </div>
+ <div id="col-split" title="Drag to widen or narrow the columns"></div>
+ <div class="col" id="col-b">
+  <section id="viewcard" data-tab="live">
+    <h2>View <button type="button" class="help" title="The watcher's own drawing, twice a second, made only while it's shown here.">?</button></h2>
+    <p class="helptext" hidden>The watcher's own drawing, twice a second, made only while it's shown here.</p>
+    <div class="row">
+      <button id="vw-map">Map</button>
+      <button id="vw-game">Game</button>
+      <button id="vw-stream">Stream</button>
+    </div>
+    <p class="note top" id="vw-none">None shown: pick Map, Game or Stream to see it here.</p>
+    <div class="views">
+      <figure id="fig-map" hidden><img id="img-map" alt="the map as she knows it, her route and objectives"><figcaption>Map as she knows it, route, objectives</figcaption></figure>
+      <figure id="fig-game" hidden><img id="img-game" alt="the game's view"><figcaption>Game</figcaption></figure>
+      <figure class="full" id="fig-stream" hidden><img id="img-stream" alt="the stream's window, as OBS captures it"><figcaption>The stream's window (half size)</figcaption></figure>
+    </div>
+  </section>
+
+  <section id="sec-players" data-tab="live" hidden>
+    <h2>Players</h2>
+    <div class="row cams" id="cam-live"></div>
+    <table class="players" id="players-live"></table>
+  </section>
+
+  <section id="evilcard" data-tab="live" class="evil-part">
+    <h2>Evil <button type="button" class="help" title="Her side: what she's set, asked, told and done. Acting here goes in as hers, said to be yours, by your name in Settings.">?</button></h2>
+    <p class="helptext" hidden>Her side: what she's set, asked, told and done. Acting here goes in as hers, said to be yours, by your name in Settings.</p>
+    <div class="ev-top">
+      <span id="ev-link" class="badge">not directing</span>
+      <span>danger: <b id="ev-danger">-</b></span>
+      <span class="dim" id="ev-idle"></span>
+      <span class="dim" id="ev-rate"></span>
+      <span class="dim">goal: <b id="ev-goal-now">none</b></span>
+    </div>
+    <div class="ev-grid">
+      <div class="ev-col">
+        <div class="ev-box ev-q" id="ev-qbox" hidden>
+          <h3>Her question <span id="ev-qid"></span></h3>
+          <p class="qtext" id="ev-qtext"></p>
+          <div class="row" id="ev-qchoices"></div>
+          <div class="qbar"><div id="ev-qbar"></div></div>
+          <div class="note top" id="ev-qleft"></div>
+        </div>
+      </div>
+      <div class="ev-col">
+        <div class="ev-box">
+          <h3>Her calls</h3>
+          <ul id="ev-calls"></ul>
+        </div>
+      </div>
+    </div>
+    <div class="ev-grid gap-top">
+      <div><h3 class="feed-title">Told her <span class="plain">(bright: to be heard)</span></h3><div class="feed" id="ev-told"></div></div>
+      <div><h3 class="feed-title">Her actions <span class="plain">(blue: yours)</span></h3><div class="feed" id="ev-acts"></div></div>
+    </div>
+  </section>
+
+  <section id="sec-evil-set" data-tab="evil" class="evil-part">
+    <h2>Her goal and settings</h2>
+    <p class="note lead" id="ev-startnote" hidden>No game running: what you keep here is what she starts the next game with (she's told it's yours). While she plays, this tab acts on the game as it is. <button id="ev-startclear" class="fit" hidden>Forget what's kept</button></p>
+    <div class="ev-grid">
+      <div class="ev-col">
+        <div class="ev-box">
+          <h3>Goal</h3>
+          <p class="note" data-dm="dm">A deathmatch has no goal: she hunts or gears up by doom_hunt.</p>
+          <div class="row mid" data-dm="nodm"><b class="grow" id="ev-goal">none</b></div>
+          <div class="row end" data-dm="nodm">
+            <div class="set"><div class="set-head"><span>finish</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_goal, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="finish" aria-label="lock finish"></label></div><select id="ev-goalsel" class="fit" aria-label="finish">
+              <option value="out">out</option><option value="kills">kills</option><option value="secrets">secrets</option>
+              <option value="completionist">completionist</option>
+            </select></div>
+            <div class="set"><div class="set-head"><span>prefer</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_goal, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="prefer" aria-label="lock prefer"></label></div><select id="ev-goalref" class="fit" title="What comes first meanwhile, this level." aria-label="prefer">
+              <option value="">prefer…</option><option value="health">health</option><option value="ammo">ammo</option>
+              <option value="hunt">hunt</option><option value="unexplored">unexplored</option><option value="none">none</option>
+            </select></div>
+            <button id="ev-goalset" class="primary">Set</button><button id="ev-goaldrop">Drop</button>
+          </div>
+        </div>
+      </div>
+      <div class="ev-col">
+        <div class="ev-box">
+          <h3>Her settings</h3>
+          <div class="ev-sets">
+            <div class="set" data-dm="dm"><div class="set-head"><span>fight</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_policy, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="fight" aria-label="lock fight"></label></div><select data-p="fight" aria-label="fight" title="A deathmatch: how she fights her rivals, most aggressive first"><option>berserk</option><option>aggressive</option><option selected>steady</option><option>careful</option><option>evasive</option></select></div>
+            <div class="set" data-dm="dm"><div class="set-head"><span>hunt</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_policy, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="hunt" aria-label="lock hunt"></label></div><select data-p="hunt" aria-label="hunt" title="A deathmatch: when she's geared up enough to hunt, and how far she goes for word of a rival"><option>relentless</option><option>eager</option><option selected>steady</option><option>careful</option><option>passive</option></select></div>
+            <div class="set" data-dm="nodm"><div class="set-head"><span>stance</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_policy, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="stance" aria-label="lock stance"></label></div><select data-p="stance" aria-label="stance"><option>careful</option><option>steady</option><option>bold</option><option>avoid</option><option>yolo</option></select></div>
+            <div class="set" data-dm="nodm"><div class="set-head"><span>explore</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_policy, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="explore" aria-label="lock explore"></label></div><select data-p="explore" aria-label="explore"><option>normal</option><option>methodical</option><option>speedy</option></select></div>
+            <div class="set"><div class="set-head"><span>risk</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_policy, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="risk" aria-label="lock risk"></label></div><select data-p="risk" aria-label="risk"><option>careful</option><option>normal</option><option>bold</option></select></div>
+            <div class="set" data-dm="nodm"><div class="set-head"><span>save</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_policy, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="save" aria-label="lock save"></label></div><select data-p="save" aria-label="save"><option>cells</option><option>none</option></select></div>
+            <div class="set"><div class="set-head"><span>powerups</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_policy, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="powerups" aria-label="lock powerups"></label></div><select data-p="powerups" aria-label="powerups"><option>need</option><option>now</option></select></div>
+            <div class="set" data-dm="nodm"><div class="set-head"><span>instinct</span><label class="lock" title="Locked: it stays as it is, is taken out of her doom_policy, and is refused if she sends it. You can still change it here. Kept for the next game."><input type="checkbox" data-lock="instinct" aria-label="lock instinct"></label></div><select data-p="instinct" aria-label="instinct"><option>on</option><option>off</option></select></div>
+          </div>
+          <div class="row"><button id="ev-setapply" class="primary">Apply as hers</button><span class="note mid" id="ev-policy"></span></div>
+          <p class="note lead">A padlock shut: locked from her. You can still change it here.</p>
+          <details class="adv" id="adv-push"><summary>Advanced: how soon she's pushed</summary>
+          <div class="ev-sets gap-top" title="The stream's, not hers: how soon a decision's pushed on her, in seconds (0: never). Kept for the next game.">
+            <label>push her, waiting (s)<input type="number" min="0" max="3600" step="0.5" id="ev-fidle"></label>
+            <label>push her, a question (s)<input type="number" min="0" max="3600" step="0.5" id="ev-fask"></label>
+            <label>ask what next, at most every (s)<input type="number" min="0" max="3600" step="0.5" id="ev-fnext"></label>
+            <label title="Before a question's default is taken (0: till she answers).">a question waits (s)<input type="number" min="0" max="3600" step="0.5" id="ev-fwait"></label>
+            <label title="On: asked what next, she picks without saying anything aloud about it (it comes often)."><input type="checkbox" id="ev-fquiet"> what next asked quietly</label>
+          </div>
+          <div class="row"><button id="ev-forceapply">Apply</button><span class="note mid">the stream's: a decision forced after she's waited, or left a question, this long</span></div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="sec-evil-ask" data-tab="debug" class="evil-part">
+    <h2>As Evil</h2>
+    <div class="ev-grid">
+      <div class="ev-col">
+        <div class="ev-box">
+          <h3>Ask the game, as hers</h3>
+          <div class="row">
+            <button data-q="doom_look">Look</button><button data-q="doom_status">Status</button><button data-q="doom_why">Why</button>
+            <button data-q="doom_query" data-d='{"all":"areas"}'>Areas</button><button data-q="doom_query" data-d='{"all":"doors"}'>Doors</button>
+            <button data-q="doom_query" data-d='{"all":"items"}'>Items</button><button data-q="doom_query" data-d='{"all":"exits"}'>Exits</button>
+          </div>
+          <div class="row">
+            <button data-q="doom_fight" data-d='{"fire":"hold"}' title="Hold fire against enemies. You can still shoot switches and blocking barrels.">Hold fire</button><button data-q="doom_fight" data-d='{"fire":"free"}'>Fire</button>
+            <button data-q="doom_fight" data-d='{"retreat":true}'>Retreat</button><button data-q="doom_fight" data-d='{"cancel":true}'>Fight by reflex</button>
+          </div>
+        </div>
+        <div class="ev-box gap-top">
+          <h3>Raw action, as hers</h3>
+          <div class="row">
+            <select class="fit" id="e-action">
+              <option>doom_go</option><option>doom_exit</option>
+              <option>doom_query</option><option>doom_look</option><option>doom_status</option><option>doom_why</option>
+              <option>doom_goal</option><option>doom_policy</option><option>doom_fight</option><option>doom_answer</option><option>doom_game</option>
+            </select>
+            <input class="grow" id="e-data" placeholder='{"ref": "door-3"}'>
+            <button id="e-order">Send</button>
+          </div>
+          <p class="note">Any of her actions, its data as JSON (docs/NEURO.md): it goes through her own checks, and she's told it was yours.</p>
+        </div>
+      </div>
+      <div class="ev-col">
+        <div class="ev-box">
+          <h3>Why</h3>
+          <ul id="ev-why"></ul>
+        </div>
+        <div class="ev-box gap-top">
+          <h3>Answer to the console's last <span id="ev-replyname"></span></h3>
+          <div id="ev-reply" class="dim">-</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="logcard" data-tab="debug">
+    <h2>Log</h2>
+    <div class="row">
+      <select class="fit" id="logfilter">
+        <option value="all">Everything</option>
+        <option value="evil">Evil and Neuro</option>
+        <option value="console">Console, events, errors</option>
+      </select>
+      <button id="logfollow" class="on">Follow</button>
+      <button id="logclear">Clear</button>
+    </div>
+    <div id="log"></div>
+  </section>
+ </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let token = new URLSearchParams(location.search).get("t") || "";
+try { if (token) localStorage.setItem("evil-console-token", token); else token = localStorage.getItem("evil-console-token") || ""; } catch (e) { /* (storage off: the URL's token only) */ }
+let urlsShown = null, volSentAt = 0, volTimer = null, volPending = {};
+let picPending = {}, picTimer = null, picSentAt = 0;
+const PIC = ["brightness", "fov", "flash_red", "flash_gold", "flash_green"];
+const picShown = (k, v) => k === "fov" ? v + "°" : k.startsWith("flash") ? v + "%" : v;
+let fontsShown = null, tokenRefused = false;
+// (the token the page goes by in the address bar too: a reload or a bookmark keeps it)
+function showToken() {
+  try {
+    const u = new URL(location.href);
+    if (token && u.searchParams.get("t") !== token) { u.searchParams.set("t", token); history.replaceState(null, "", u); }
+  } catch (e) { /* (the address as it was) */ }
+}
+showToken();
+let seq = 0, last = null, follow = true, formDirty = false, failures = 0, mapsShown = "", mapPicked = false;
+const LOG_MAX = 4000;
+
+async function api(path, body) {
+  const sep = path.includes("?") ? "&" : "?";
+  let r;
+  try {
+    r = await fetch(path + sep + "t=" + encodeURIComponent(token), body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch (e) {
+    tokenRefused = false; // (no answer at all: the console's not there, whatever the token)
+    throw e;
+  }
+  const j = await r.json().catch(() => ({ error: "bad answer (" + r.status + ")" }));
+  // (a token refused: the box to give the right one, and the badge saying so, the console
+  // being there; any answer after, the box gone: one that worked once mustn't stay up)
+  tokenRefused = r.status === 401;
+  $("tokenbox").style.display = tokenRefused ? "block" : "none";
+  if (tokenRefused) badge($("b-console"), "wrong token", "bad");
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function say(text) { $("msg").textContent = text || ""; }
+async function act(path, body, okText) {
+  try { const j = await api(path, body === undefined ? {} : body); say(okText || ""); return j; }
+  catch (e) { say(e.message); return null; }
+}
+const cmd = (c) => act("api/cmd", c);
+
+// (the stream's column: its side and what it hides; each change sent at once, and kept)
+const columnHidden = () => [...document.querySelectorAll("[data-col]")].filter((c) => !c.checked).map((c) => c.dataset.col);
+for (const c of document.querySelectorAll("[data-col]")) c.onchange = () => cmd({ cmd: "column", hide: columnHidden() });
+$("col-side").onchange = () => cmd({ cmd: "panel", side: $("col-side").value });
+const sizes = () => ({ chat: Math.max(60, Math.min(800, Number($("col-chath").value) || 400)), map: Math.max(120, Math.min(444, Number($("col-maph").value) || 444)) });
+$("col-chath").onchange = $("col-maph").onchange = () => cmd(Object.assign({ cmd: "sizes" }, sizes()));
+function fillColumn(s) {
+  if ($("sec-column").contains(document.activeElement)) return; // (being changed here)
+  $("col-side").value = s.panel_side || "right";
+  for (const c of document.querySelectorAll("[data-col]")) c.checked = !(s.column_hide || []).includes(c.dataset.col);
+  $("col-note").hidden = s.layout === "stream"; $("sec-column").classList.toggle("off", s.layout !== "stream");
+  $("col-chath").value = s.chat_height || 400;
+  $("col-maph").value = s.map_height || 444;
+}
+// (where the chat box is, for placing the OBS source over it; the window scales the picture)
+function showChatBox(st) {
+  const b = st && st.chat_box;
+  $("col-chatbox").textContent = b ? `Chat box: x ${b[0]}, y ${b[1]}, ${b[2]}x${b[3]} of the 1920x1080 picture (scaled with the window).` : "";
+}
+
+// Where she is and how, as the game's own bar would have it: the top bar's readout (whatever
+// tab's open) and Run's tally, ammo and keys.
+function hud(st) {
+  $("top-now").hidden = !st; $("stats").hidden = !st;
+  if (!st) return;
+  $("hud-map").textContent = st.map; $("hud-time").textContent = fmtTime(st.seconds);
+  $("hud-hp").textContent = st.health; $("hud-ar").textContent = st.armor;
+  $("hud-hpcell").className = "hud-cell hp" + (st.dead || st.health <= 25 ? " low" : st.health <= 60 ? " mid" : "");
+  $("hud-hpbar").style.width = Math.max(0, Math.min(100, st.health)) + "%";
+  $("hud-arbar").style.width = Math.max(0, Math.min(100, st.armor)) + "%";
+  const flag = $("hud-flag");
+  flag.textContent = st.dead ? "Dead" : st.exited ? "Exited" : st.paused ? "Paused" : "";
+  flag.className = "hud-flag" + (st.dead ? " dead" : "");
+  for (const k of ["kills", "items", "secrets"]) {
+    const [got, of] = st[k], el = $("t-" + k), small = document.createElement("small");
+    small.textContent = " / " + of; el.replaceChildren(String(got), small);
+    el.parentElement.classList.toggle("done", of > 0 && got >= of);
+    el.parentElement.querySelector(".bar span").style.width = (of > 0 ? Math.min(100, 100 * got / of) : 0) + "%";
+  }
+  st.ammo.forEach((a, i) => { $("a-" + i).textContent = a; $("a-" + i).parentElement.classList.toggle("none", a === 0); });
+  const keys = st.keys.join("|");
+  if ($("keys").dataset.shown !== keys) {
+    $("keys").dataset.shown = keys;
+    const label = document.createElement("i"); label.textContent = "Keys";
+    $("keys").replaceChildren(label, ...(st.keys.length ? st.keys.map((k) => {
+      const e = document.createElement("span"), c = ["blue", "red", "yellow"].find((x) => k.toLowerCase().includes(x)) || "";
+      e.className = "key " + c + (/skull/i.test(k) ? " skull" : ""); e.title = k; return e;
+    }) : ["none"]));
+  }
+}
+function badge(el, text, cls) { el.textContent = text; el.className = "badge " + (cls || ""); }
+
+function render(p) {
+  last = p;
+  const g = p.game, st = p.state;
+  badge($("b-console"), "console ok", "ok");
+  badge($("b-game"), g.running ? (p.connected ? "game running" : "game starting") : "game stopped", g.running ? (p.connected ? "ok" : "warn") : "");
+  const n = st && st.neuro;
+  if (n) badge($("b-neuro"), n.connected ? "neuro: " + (n.who || "connected") : "neuro: not connected", n.connected ? "ok" : "bad");
+  else badge($("b-neuro"), "neuro -", "");
+  $("g-start").textContent = g.running ? "Restart game" : "Start game";
+  $("g-stop").disabled = !g.running;
+  // (what doesn't apply, not shown: Begin without Doom's own screens, Reconnect without Neuro)
+  $("g-begin").hidden = !p.settings.present && !(st && st.screen);
+  $("c-neuro").hidden = !n;
+  $("g-begin").disabled = !p.connected || !st || !/^(title|over|between|dead|level)/.test(st.screen || "") || st.screen === "title (starting)";
+  $("g-begin").classList.toggle("on", !!st && st.screen === "title");
+  for (const id of ["c-pause", "c-restart", "c-mute", "c-god"]) $(id).disabled = !p.connected;
+  for (const id of ["c-exit", "c-secret"]) $(id).disabled = !p.connected || !st || st.screen !== "level" || st.exited || st.dead;
+  for (const id of ["e-say", "e-saysend", "e-action", "e-data", "e-order"]) $(id).disabled = !(p.connected && n);
+  $("e-note").textContent = p.connected && n ? "" : "Only while Neuro or the GPT stand-in directs her (Settings: Directed by).";
+  $("c-god").textContent = st && st.god ? "God mode: on" : "God mode";
+  $("c-god").classList.toggle("on", !!(st && st.god));
+  $("c-neuro").disabled = !(p.connected && n);
+  $("c-pause").textContent = st && st.paused ? "Resume" : "Pause";
+  $("c-pause").classList.toggle("on", !!(st && st.paused));
+  $("c-mute").textContent = st && st.muted ? "Unmute" : "Mute";
+  $("c-mute").classList.toggle("on", !!(st && st.muted));
+  const maps = (p.connected && p.hello && p.hello.maps) || [];
+  if (maps.join() !== mapsShown) {
+    mapsShown = maps.join();
+    $("l-map").replaceChildren(...maps.map((m) => { const o = document.createElement("option"); o.value = o.textContent = m; return o; }));
+    mapPicked = false;
+  }
+  if (st && !mapPicked && maps.includes(st.map)) $("l-map").value = st.map;
+  for (const id of ["l-map", "l-go", "l-next", "l-carry"]) $(id).disabled = !p.connected || !maps.length;
+  for (const b of $("speeds").children) { b.disabled = !p.connected; b.classList.toggle("on", !!st && Math.abs(st.speed - Number(b.dataset.x)) < 1e-9); }
+  // (the top bar: where she is and how, whatever tab's open)
+  hud(st);
+  const rows = [];
+  if (st) {
+    const fate = st.exited ? "exited" : st.dead ? "dead" : st.paused ? "paused" : "playing";
+    rows.push(["Screen", st.screen || "-"], ["Map", st.map + " · " + fate],
+      ["God mode", st.god ? "on" : "off"], ["Directed", st.mode], ["Doing", st.doing || "-"]);
+    if (n) rows.push(["Neuro", n.url]);
+  }
+  if (g.running && p.uptime != null) rows.push(["Up", fmtTime(p.uptime)]);
+  if (g.pid) rows.push(["PID", String(g.pid)]);
+  if (p.hello) rows.push(["Build", p.hello.commit]);
+  if (g.last_exit) rows.push(["Last end", g.last_exit]);
+  const dl = $("state"); dl.replaceChildren();
+  for (const [k, v] of rows) { const dt = document.createElement("dt"); dt.textContent = k; const dd = document.createElement("dd"); dd.textContent = v; dl.append(dt, dd); }
+  // (the game's own while it's connected; else the kept ones, which the next game gets)
+  const live = p.connected && st, vol = live && st.volume;
+  const sv = p.settings;
+  const shownVol = vol ? { sfx: vol[0], music: vol[1], master: vol[2] } : { sfx: sv.sfx_volume, music: sv.music_volume, master: sv.master_volume };
+  for (const k of ["master", "sfx", "music"]) {
+    const el = $("v-" + k);
+    el.disabled = !!live && !vol;
+    if (document.activeElement !== el && Date.now() - volSentAt > 1500 && shownVol[k] != null) el.value = shownVol[k];
+    $("v-" + k + "-n").textContent = el.value;
+  }
+  $("v-note").textContent = live && !vol ? "This game's engine has no volume control (rebuild it: tools/build-engine.sh)." : (!p.connected ? "No game running: the levels are kept for the next one." : "");
+  // (the picture: the game's own while it's connected, else what's kept)
+  const fl = live && st.flashes && st.flashes.length === 3 ? st.flashes : [sv.flash_red, sv.flash_gold, sv.flash_green];
+  const shownPic = { brightness: live ? st.brightness : sv.brightness, fov: live ? st.fov : sv.fov, flash_red: fl[0], flash_gold: fl[1], flash_green: fl[2] };
+  for (const k of PIC) {
+    const el = $("p-" + k);
+    el.disabled = k === "fov" && !!live && st.fov == null;
+    if (document.activeElement !== el && Date.now() - picSentAt > 1500 && shownPic[k] != null) el.value = shownPic[k];
+    $("p-" + k + "-n").textContent = picShown(k, el.value);
+  }
+  $("p-note").textContent = live && st.fov == null ? "This game's engine has no view setting (rebuild it: tools/build-engine.sh)." : "Brightness 0, a view of 90° and flashes at 100% are Doom's own. A wider view makes movement look slower.";
+  const urls = (p.neuro_urls || []).join("\n");
+  if (urls !== urlsShown) {
+    urlsShown = urls;
+    $("settings").elements.neuro_url.replaceChildren(...(p.neuro_urls || []).map((u) => { const o = document.createElement("option"); o.value = o.textContent = u; return o; }));
+  }
+  const fonts = (p.soundfonts || []).join("\n");
+  if (fonts !== fontsShown) {
+    fontsShown = fonts;
+    const sel = $("settings").elements.soundfont, [def, opl] = sel.options;
+    sel.replaceChildren(def, opl, ...(p.soundfonts || []).map((f) => { const o = document.createElement("option"); o.value = f; o.textContent = f.replace(/\.sf[23]$/i, "").replace(/[_-]/g, " ") + " (SoundFont)"; return o; }));
+  }
+  // (the recordings offered only with a re-release to make them from)
+  for (const o of $("settings").elements.music.options) if (o.value) o.disabled = !p.rerelease;
+  if (!formDirty) fillForm(p.settings);
+  fillColumn(p.settings);
+  showChatBox(p.state);
+  for (const name of ["map", "game", "stream"]) showView(name, (p.views || {})[name]);
+  renderEvil(p.connected && st && st.evil, n, p);
+  renderPlayers(p.connected && st ? st.players || [] : [], st && st.camera);
+  // (a deathmatch set up: her settings and goal as a deathmatch has them)
+  const set = p.settings || {}, dm = set.players > 1 && set.multi && set.multi !== "coop";
+  for (const el of document.querySelectorAll("[data-dm]")) el.hidden = (el.dataset.dm === "dm") !== dm;
+  addLog(p.log);
+}
+// A deathmatch's bots, a row each: how each hunts and fights, and whether it hunts at all (kept in
+// the form's hidden fields as comma lists, a player each in order).
+const HUNT_STYLES = ["relentless", "eager", "steady", "careful", "passive"], FIGHT_STYLES = ["berserk", "aggressive", "steady", "careful", "evasive"];
+function buildRows() {
+  const f = $("settings").elements, n = Number(f.players.value) || 1;
+  const hunt = (f.hunt_styles.value || "").split(","), fight = (f.fight_styles.value || "").split(",");
+  const off = (f.no_hunt.value || "").split(",").map((x) => x.trim());
+  const head = document.createElement("tr");
+  for (const h of ["Player", "Hunts", "Hunting", "Fighting"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
+  const rows = [];
+  for (let i = 1; i <= n; i++) {
+    const tr = document.createElement("tr"), td = () => { const d = document.createElement("td"); tr.append(d); return d; };
+    const who = td(); who.textContent = i + " (" + PLAYER_NAMES[i - 1] + ")";
+    const sw = document.createElement("span"); sw.className = "swatch"; sw.style.background = PLAYER_COLOURS[i - 1]; who.prepend(sw);
+    const on = document.createElement("input"); on.type = "checkbox"; on.checked = !off.includes(String(i)); on.dataset.row = i; on.dataset.k = "hunts"; td().append(on);
+    for (const [k, list, now] of [["hunt", HUNT_STYLES, hunt[i - 1]], ["fight", FIGHT_STYLES, fight[i - 1]]]) {
+      const sel = document.createElement("select"); sel.dataset.row = i; sel.dataset.k = k;
+      sel.replaceChildren(...list.map((v) => { const o = document.createElement("option"); o.value = o.textContent = v; return o; }));
+      sel.value = (now || "").trim() || "steady"; td().append(sel);
+    }
+    rows.push(tr);
+  }
+  $("mp-rows").replaceChildren(head, ...rows);
+}
+$("mp-rows").addEventListener("change", () => {
+  const f = $("settings").elements, rows = [...$("mp-rows").querySelectorAll("[data-row]")];
+  const of = (k) => rows.filter((e) => e.dataset.k === k);
+  f.hunt_styles.value = of("hunt").map((e) => e.value).join(",");
+  f.fight_styles.value = of("fight").map((e) => e.value).join(",");
+  f.no_hunt.value = of("hunts").filter((e) => !e.checked).map((e) => e.dataset.row).join(",");
+  formDirty = true; $("s-dirty").hidden = false; $("m-dirty").hidden = false;
+});
+
+// Each player of a co-op or deathmatch game: on the Live tab, and the Multiplayer tab's Now.
+const PLAYER_COLOURS = ["#50dc50", "#9696ff", "#d2a05a", "#f05050"], PLAYER_NAMES = ["green", "indigo", "brown", "red"];
+let playersKey = "";
+function renderPlayers(ps, camera) {
+  const key = JSON.stringify(ps) + "|" + camera;
+  if (key === playersKey) return;
+  playersKey = key;
+  // (the camera: every view, or one player's, the sound theirs)
+  for (const id of ["cam-live", "cam-multi"]) {
+    const box = $(id), buttons = [];
+    if (ps.length) {
+      const b = document.createElement("button"); b.textContent = "All views"; b.classList.toggle("on", !camera);
+      b.title = "Every player's view at once, the sound player 1's";
+      b.onclick = () => cmd({ cmd: "camera" }); buttons.push(b);
+      for (const x of ps) {
+        const c = document.createElement("button");
+        c.textContent = "Camera P" + x.player + (x.neuro && x.neuro.who ? ": " + x.neuro.who : "");
+        c.style.borderLeft = "4px solid " + (PLAYER_COLOURS[x.player - 1] || "#888");
+        c.classList.toggle("on", camera === x.player);
+        c.title = "Player " + x.player + "'s view filling the window, the sound theirs";
+        c.onclick = () => cmd({ cmd: "camera", player: x.player }); buttons.push(c);
+      }
+    }
+    box.replaceChildren(...buttons);
+  }
+  $("sec-players").hidden = !ps.length;
+  $("players-none").hidden = !!ps.length;
+  $("players-multi").hidden = !ps.length;
+  const dm = ps.some((x) => x.frags != null), neuro = ps.some((x) => x.neuro);
+  for (const id of ["players-live", "players-multi"]) {
+    const t = $(id), head = document.createElement("tr");
+    for (const h of ["Player", ...(dm ? ["Frags"] : []), "Health", "Armor", "Kills", "Deaths", ...(neuro ? ["Neuro"] : []), "Doing"]) {
+      const th = document.createElement("th"); th.textContent = h; head.append(th);
+    }
+    const rows = ps.map((x) => {
+      const tr = document.createElement("tr"); if (x.dead) tr.className = "dead";
+      const td = (text, cls) => { const d = document.createElement("td"); d.textContent = text; if (cls) d.className = cls; tr.append(d); return d; };
+      const who = td(x.player + " (" + (PLAYER_NAMES[x.player - 1] || "?") + ")");
+      const sw = document.createElement("span"); sw.className = "swatch"; sw.style.background = PLAYER_COLOURS[x.player - 1] || "#888"; who.prepend(sw);
+      if (dm) td(String(x.frags));
+      td(x.dead ? "dead" : String(x.health)); td(String(x.armor)); td(String(x.kills)); td(String(x.deaths));
+      if (neuro) {
+        const c = td(""), b = document.createElement("span");
+        b.className = "badge " + (x.neuro && x.neuro.connected ? "ok" : "bad");
+        b.textContent = x.neuro ? (x.neuro.connected ? x.neuro.who || "connected" : "not connected") : "-";
+        b.title = x.neuro ? x.neuro.url : "";
+        c.append(b);
+      }
+      td(x.doing, "doing");
+      return tr;
+    });
+    t.replaceChildren(head, ...rows);
+  }
+}
+let evilTold = "", evilActs = "", replySeen = 0, qShown = null;
+function li(text) { const e = document.createElement("li"); e.textContent = text; return e; }
+function feedLine(cls, t, text) {
+  const d = document.createElement("div"); d.className = cls;
+  const ts = document.createElement("span"); ts.className = "t"; ts.textContent = fmtTime(t) + " ";
+  d.append(ts, document.createTextNode(text)); return d;
+}
+function setFeed(el, nodes, key, prev) {
+  if (key === prev) return prev;
+  const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+  el.replaceChildren(...nodes);
+  if (atEnd) el.scrollTop = el.scrollHeight;
+  return key;
+}
+// No game running: her goal and settings are what she starts the next one with.
+let startShown = null;
+function renderStart(sv) {
+  let pol = {}, goal = {};
+  try { pol = JSON.parse(sv.evil_policy || "{}"); goal = JSON.parse(sv.evil_goal || "{}"); } catch (e) { /* (none kept) */ }
+  const key = (sv.evil_policy || "") + "|" + (sv.evil_goal || "");
+  if (key !== startShown && !setsDirty) {
+    startShown = key;
+    for (const el of document.querySelectorAll("[data-p]")) if (pol[el.dataset.p] != null) el.value = pol[el.dataset.p];
+    if (goal.finish) $("ev-goalsel").value = goal.finish;
+    $("ev-goalref").value = goal.prefer || "";
+  }
+  const words = Object.entries(pol).map(([k, v]) => k + " " + v).join(", ");
+  $("ev-policy").textContent = words ? "she starts with: " + words : "none kept: she starts with the game's own";
+  $("ev-goal").textContent = goal.finish ? "she starts with: " + goal.finish + (goal.prefer ? ", prefer " + goal.prefer : "") : "none kept";
+  if (Date.now() - lockSentAt > 1500) {
+    const locked = (sv.evil_locked || []).concat(sv.evil_instinct === false ? ["instinct"] : []);
+    for (const el of document.querySelectorAll("[data-lock]")) el.checked = locked.includes(el.dataset.lock);
+  }
+  if (!forceDirty) {
+    [["ev-fidle", sv.force_idle], ["ev-fask", sv.force_ask], ["ev-fnext", sv.force_next], ["ev-fwait", sv.answer_wait]].forEach(([id, v]) => {
+      if (document.activeElement !== $(id)) { $(id).value = v == null ? "" : Math.round(v * 10) / 10; $(id).placeholder = "the game's own"; }
+    });
+    $("ev-fquiet").checked = sv.next_silent !== false;
+  }
+  $("ev-startclear").hidden = !(sv.evil_policy || sv.evil_goal);
+}
+function renderEvil(e, n, p) {
+  const on = !!e;
+  const start = !on && !!p && !p.connected && !p.game.running;
+  $("ev-startnote").hidden = !start;
+  $("ev-setapply").textContent = start ? "Keep for her start" : "Apply as hers";
+  $("ev-goalset").textContent = start ? "Keep" : "Set";
+  if (!start) { $("ev-startclear").hidden = true; startShown = null; }
+  if (start) {
+    for (const part of document.querySelectorAll(".evil-part")) {
+      const hers = part.id === "sec-evil-set";
+      part.classList.toggle("dim", !hers);
+      for (const b of part.querySelectorAll("button, select, input")) b.disabled = !hers;
+    }
+    renderStart(p.settings);
+    badge($("ev-link"), "not directing", "");
+    return;
+  }
+  // (her side is three sections now, one a tab: all hers)
+  for (const part of document.querySelectorAll(".evil-part")) {
+    part.classList.toggle("dim", !on);
+    for (const b of part.querySelectorAll("button, select, input")) b.disabled = !(on && n);
+  }
+  if (!on) { badge($("ev-link"), "not directing", ""); return; }
+  badge($("ev-link"), n ? (n.connected ? (n.who || "connected") : "Neuro not connected") : "orders file", n && n.connected ? "ok" : (n ? "bad" : ""));
+  const d = e.danger || "-";
+  $("ev-danger").textContent = d; $("ev-danger").className = "danger-" + d.split(" ")[0];
+  $("ev-idle").textContent = "no action: " + e.idle;
+  $("ev-rate").textContent = "a minute: " + e.per_minute[0] + " actions, " + e.per_minute[1] + " words told, " + e.per_minute[2] + " moments";
+  $("ev-goal").textContent = e.goal || "none";
+  $("ev-goal-now").textContent = e.goal || "none";
+  $("ev-policy").textContent = e.policy;
+  // (her settings into the selects, unless they're being chosen here)
+  const pol = {};
+  for (const part of (e.policy || "").split(", ")) { const [k, v] = part.split(" "); pol[k] = v; }
+  pol.instinct = /instinct/.test(e.idle || "") ? "on" : "off";
+  for (const el of document.querySelectorAll("[data-p]")) if (!setsDirty && document.activeElement !== el && pol[el.dataset.p] != null) el.value = pol[el.dataset.p];
+  // (how soon she's pushed, as the game has it, unless it's being changed here)
+  if (Date.now() - lockSentAt > 1500) for (const el of document.querySelectorAll("[data-lock]")) el.checked = (e.locked || []).includes(el.dataset.lock);
+  if (!forceDirty) $("ev-fquiet").checked = !!e.next_silent;
+  if (!forceDirty && document.activeElement !== $("ev-fwait") && e.answer_wait != null) $("ev-fwait").value = Math.round(e.answer_wait * 10) / 10;
+  [["ev-fidle", 0], ["ev-fask", 1], ["ev-fnext", 2]].forEach(([id, i]) => { if (!forceDirty && document.activeElement !== $(id) && e.forcing) $(id).value = Math.round(e.forcing[i] * 10) / 10; });
+  $("ev-calls").replaceChildren(...(e.calls || []).map(li));
+  $("ev-why").replaceChildren(...((e.why && e.why.length) ? e.why : ["-"]).map(li));
+  const q = e.question;
+  $("ev-qbox").hidden = !q;
+  if (q) {
+    $("ev-qid").textContent = "q" + q.id + (q.now ? " (being done: switch)" : "");
+    $("ev-qtext").textContent = q.text;
+    const key = q.id + "|" + q.choices.join("|");
+    if (qShown !== key) {
+      qShown = key;
+      $("ev-qchoices").replaceChildren(...q.choices.map((c, i) => {
+        const b = document.createElement("button");
+        const letter = String.fromCharCode(97 + i);
+        b.textContent = letter + ") " + c + (i === q.default ? " (default)" : "");
+        if (i === q.default) b.className = "def";
+        b.onclick = () => order("doom_answer", { id: "q" + q.id, choice: letter });
+        return b;
+      }));
+    }
+    const full = q.now ? 3 : 8;
+    $("ev-qbar").style.width = q.left == null ? "100%" : Math.max(0, Math.min(100, 100 * q.left / full)) + "%";
+    $("ev-qleft").textContent = q.left == null ? "waits for her answer" : q.left.toFixed(1) + " s till the default";
+  } else qShown = null;
+  if (e.reply && e.reply[0] !== replySeen) {
+    replySeen = e.reply[0];
+    $("ev-replyname").textContent = e.reply[1];
+    $("ev-reply").textContent = (e.reply[2] ? "" : "FAILED: ") + e.reply[3];
+    $("ev-reply").className = e.reply[2] ? "" : "err";
+  }
+  const told = e.told || [], acts = e.actions || [];
+  evilTold = setFeed($("ev-told"), told.map((t) => feedLine(t.loud ? "loud" : "quiet", t.seconds, t.text)),
+    told.length + "|" + (told.length ? told[told.length - 1].seconds + told[told.length - 1].text : ""), evilTold);
+  evilActs = setFeed($("ev-acts"), acts.map((a) => feedLine(a.by_console ? "st" : (a.ok ? "act" : "fail"), a.seconds,
+    (a.by_console ? "(" + ((last && last.settings && last.settings.console_name) || "console") + ") " : "") + a.name + (a.data ? " " + a.data : "") + "\n   -> " + (a.ok ? "" : "FAILED: ") + a.reply.split("\n")[0])),
+    acts.length + "|" + (acts.length ? acts[acts.length - 1].seconds + acts[acts.length - 1].name : ""), evilActs);
+}
+let setsDirty = false, forceDirty = false, lockSentAt = 0;
+function order(action, data) { return cmd({ cmd: "order", action, data: data == null ? null : JSON.stringify(data) }); }
+// (none shown unless picked: each costs the game a little while it's shown; OBS has its own)
+const viewOn = { map: false, game: false, stream: false }, viewShown = {}, viewLoading = {};
+try { Object.assign(viewOn, JSON.parse(localStorage.getItem("evil-console-views") || "{}")); } catch (e) { /* (the default) */ }
+// (the pictures this page is showing: the View card there, unfolded, the page in sight; the
+// game makes only those, and none once no page asks)
+function viewsWanted() {
+  const card = $("viewcard");
+  if (document.visibilityState !== "visible" || !card || card.offsetParent === null || card.classList.contains("collapsed")) return "";
+  return ["map", "game", "stream"].filter((n) => viewOn[n]).join(",");
+}
+function showView(name, n) {
+  $("vw-none").hidden = Object.values(viewOn).some(Boolean);
+  $("fig-" + name).hidden = !viewOn[name];
+  $("vw-" + name).classList.toggle("on", viewOn[name]);
+  // (a picture fetched only when it's shown, it's changed, and the last one's in)
+  if (!viewOn[name] || !n || n === viewShown[name] || viewLoading[name]) return;
+  viewLoading[name] = true;
+  const img = $("img-" + name);
+  img.onload = img.onerror = () => { viewLoading[name] = false; };
+  img.src = "api/view/" + name + ".png?t=" + encodeURIComponent(token) + "&n=" + n;
+  viewShown[name] = n;
+}
+for (const name of ["map", "game", "stream"]) {
+  $("vw-" + name).onclick = () => {
+    viewOn[name] = !viewOn[name];
+    try { localStorage.setItem("evil-console-views", JSON.stringify(viewOn)); } catch (e) { /* (not kept) */ }
+    viewShown[name] = 0;
+    if (last) showView(name, (last.views || {})[name]);
+  };
+}
+function fmtTime(s) { s = Math.floor(s); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }
+
+function kind(line) {
+  if (line.startsWith("[console]")) return "console";
+  if (line.startsWith("[event]")) return "event";
+  if (line.startsWith("[err]")) return "err";
+  if (line.startsWith("[out]")) return "out";
+  if (/^(>>|<<|neuro: |evil says: )/.test(line)) return "evil";
+  return "";
+}
+function shown(k) {
+  const f = $("logfilter").value;
+  return f === "all" || (f === "evil" && k === "evil") || (f === "console" && (k === "console" || k === "event" || k === "err"));
+}
+function addLog(lines) {
+  if (!lines || !lines.length) return;
+  const box = $("log");
+  for (const [n, line] of lines) {
+    const k = kind(line), div = document.createElement("div");
+    div.textContent = line; div.className = k; div.dataset.k = k;
+    if (!shown(k)) div.hidden = true;
+    box.append(div); seq = n;
+  }
+  while (box.childElementCount > LOG_MAX) box.firstElementChild.remove();
+  if (follow) box.scrollTop = box.scrollHeight;
+}
+
+// (the Level list: the WAD's own levels, the one saved kept in it if it's not one of them)
+function fillLevels(wad, keep) {
+  const sel = $("settings").elements.map, maps = ((last && last.wad_maps) || {})[wad] || [];
+  const list = keep && !maps.includes(keep) ? [keep, ...maps] : maps;
+  sel.replaceChildren(...list.map((m) => { const o = document.createElement("option"); o.value = o.textContent = m; return o; }));
+  if (keep && list.includes(keep)) sel.value = keep;
+}
+// (the settings that apply under others shown only then)
+function applyWhen() {
+  const f = $("settings").elements, tc = $("s-titlecard");
+  const directed = f.mode.value !== "bot";
+  tc.querySelector('option[value="evil"]').disabled = !directed;
+  if (!directed && tc.value === "evil") tc.value = "begin";
+  const on = {
+    present: f.present.checked,
+    neuro: f.mode.value === "neuro",
+    directed,
+    evilchooses: directed && f.present.checked && tc.value === "evil",
+    stream: f.layout.value === "stream",
+    ultra: f.ultra.checked,
+    "ultra-off": !f.ultra.checked,
+    "ultra-immortal": f.ultra.checked && !(f.mortal.checked && Number(f.skill.value) > 0),
+  };
+  const multi = Number(f.players.value) > 1, coop = f.multi.value === "coop";
+  Object.assign(on, {
+    multi,
+    dm: multi && !coop,
+    "multi-bot": multi && f.mode.value === "bot",
+    "multi-neuro": multi && f.mode.value === "neuro",
+    "multi-neuro-dm": multi && !coop && f.mode.value === "neuro",
+    "multi-gpt": multi && f.mode.value === "gpt",
+    human: multi && f.human.checked,
+    "human-window": multi && f.human.checked && f.human_window.checked,
+  });
+  for (const el of document.querySelectorAll("#settings [data-when], #sec-multi [data-when], #s-multi-note")) el.hidden = !on[el.dataset.when];
+  if (Number(f.players.value) > 1 && f.multi.value !== "coop" && $("mp-rows").querySelectorAll("tr").length !== Number(f.players.value) + 1) buildRows();
+}
+function fillForm(s) {
+  const f = $("settings");
+  fillLevels(s.wad, String(s.map || "").toUpperCase());
+  $("s-titlecard").value = !s.title_wait ? "go" : s.evil_starts ? "evil" : "begin";
+  for (const el of f.elements) {
+    if (!el.name || !(el.name in s)) continue;
+    if (el.type === "checkbox") el.checked = !!s[el.name];
+    else {
+      let v = s[el.name] == null ? "" : String(s[el.name]);
+      if (el.name === "map") v = v.toUpperCase();
+      // (a SoundFont since taken out of soundfonts/: the default, as a start then has it)
+      if (el.name === "soundfont" && ![...el.options].some((o) => o.value === v)) v = "";
+      // (a size not in the list, set some other way: added, so it shows as it is)
+      if ((el.name === "window_size" || el.name === "render_size" || el.name === "human_window_size") && v && ![...el.options].some((o) => o.value === v)) {
+        const o = document.createElement("option");
+        o.value = o.textContent = v;
+        el.append(o);
+      }
+      el.value = v;
+    }
+  }
+  buildRows();
+  applyWhen();
+}
+function readForm() {
+  // (from the settings as they are: the form hasn't all of them, the volumes for one)
+  const f = $("settings"), s = Object.assign({}, last ? last.settings : {});
+  for (const el of f.elements) {
+    if (!el.name) continue;
+    if (el.type === "checkbox") s[el.name] = el.checked;
+    else if (el.name === "skill" || el.name === "players" || el.type === "number") s[el.name] = Number(el.value);
+    else if (el.name === "seed") s.seed = el.value.trim() === "" ? null : Number(el.value);
+    else s[el.name] = el.value.trim();
+  }
+  s.column_hide = columnHidden();
+  s.panel_side = $("col-side").value;
+  ({ chat: s.chat_height, map: s.map_height } = sizes());
+  // (the title card's choice, kept as it always was: waiting there, and Evil's to start)
+  const tc = $("s-titlecard").value;
+  s.title_wait = tc !== "go";
+  s.evil_starts = tc === "evil";
+  return s;
+}
+
+async function poll() {
+  try {
+    render(await api("api/poll?since=" + seq + "&views=" + viewsWanted()));
+    failures = 0;
+  } catch (e) {
+    failures++;
+    if (!tokenRefused) badge($("b-console"), failures > 2 ? "console unreachable" : "console ?", failures > 2 ? "bad" : "warn");
+  }
+  setTimeout(poll, 400);
+}
+
+// (settings changed and not yet saved: saved first, so that the game started is the one they
+// say; Start had started it with the old ones, the new left unsaved in the form)
+async function savePending() { return formDirty ? !!(await save()) : true; }
+$("g-start").onclick = async () => {
+  const running = !!(last && last.game.running);
+  if (running && !confirm("Start the game again, with the saved settings?")) return;
+  if (await savePending()) act(running ? "api/game/restart" : "api/game/start", {}, running ? "Restarting..." : "Starting...");
+};
+$("g-stop").onclick = () => confirm("Stop the game?") && act("api/game/stop", {}, "Stopping...");
+$("g-begin").onclick = () => {
+  const s = last && last.state && last.state.screen;
+  if (s === "title" || confirm("Start the run again from the title card?")) cmd({ cmd: "begin" });
+};
+$("c-pause").onclick = () => cmd({ cmd: last && last.state && last.state.paused ? "resume" : "pause" });
+$("c-mute").onclick = () => cmd({ cmd: "mute", on: !(last && last.state && last.state.muted) });
+$("c-restart").onclick = () => confirm("Restart the level from its start?") && cmd({ cmd: "restart_level" });
+$("c-neuro").onclick = () => cmd({ cmd: "neuro_reconnect" });
+$("c-exit").onclick = () => confirm("Leave the level by its exit?") && cmd({ cmd: "exit_level" });
+$("c-secret").onclick = () => confirm("Leave the level by the secret exit?") && cmd({ cmd: "exit_level", secret: true });
+$("c-god").onclick = () => cmd({ cmd: "god", on: !(last && last.state && last.state.god) });
+$("e-saysend").onclick = async () => {
+  const text = $("e-say").value.trim();
+  if (text && await cmd({ cmd: "say", text })) $("e-say").value = "";
+};
+$("e-say").addEventListener("keydown", (e) => { if (e.key === "Enter") $("e-saysend").click(); });
+$("e-order").onclick = () => {
+  const data = $("e-data").value.trim();
+  if (data) { try { JSON.parse(data); } catch (e) { say("The data isn't JSON: " + e.message); return; } }
+  cmd({ cmd: "order", action: $("e-action").value, data: data || null });
+};
+for (const b of document.querySelectorAll("[data-q]")) b.onclick = () => order(b.dataset.q, b.dataset.d ? JSON.parse(b.dataset.d) : null);
+$("ev-goalset").onclick = () => {
+  const g = $("ev-goalsel").value, r = $("ev-goalref").value;
+  order("doom_goal", r ? { finish: g, prefer: r } : { finish: g });
+};
+$("ev-startclear").onclick = async () => { setsDirty = false; await order("doom_policy", null); await order("doom_goal", null); };
+$("ev-goaldrop").onclick = () => order("doom_goal", { finish: "none", prefer: "none" });
+for (const el of document.querySelectorAll("[data-p]")) el.addEventListener("change", () => { setsDirty = true; });
+for (const id of ["ev-fidle", "ev-fask", "ev-fnext", "ev-fwait", "ev-fquiet"]) $(id).addEventListener("input", () => { forceDirty = true; });
+$("ev-forceapply").onclick = async () => {
+  const n = (id) => { const v = $(id).value.trim(); return v === "" ? null : Math.max(0, Number(v)); };
+  if (await cmd({ cmd: "forcing", idle: n("ev-fidle"), ask: n("ev-fask"), next: n("ev-fnext"), answers: n("ev-fwait"), quiet: $("ev-fquiet").checked })) forceDirty = false;
+};
+for (const el of document.querySelectorAll("[data-lock]")) el.addEventListener("change", () => {
+  lockSentAt = Date.now();
+  cmd({ cmd: "lock", settings: [...document.querySelectorAll("[data-lock]")].filter((x) => x.checked).map((x) => x.dataset.lock) });
+});
+$("ev-setapply").onclick = async () => {
+  const data = {};
+  for (const el of document.querySelectorAll("[data-p]")) if (!el.disabled && !el.closest("[hidden]")) data[el.dataset.p] = el.value;
+  if (await order("doom_policy", data)) setsDirty = false;
+};
+function gotoMap(map) {
+  if (!map || !confirm("Go to " + map + (($("l-carry").checked) ? ", carrying what she has?" : " from a pistol start?"))) return;
+  mapPicked = false;
+  cmd({ cmd: "goto_map", map, carry: $("l-carry").checked });
+}
+$("l-map").onchange = () => { mapPicked = true; };
+$("l-go").onclick = () => gotoMap($("l-map").value);
+$("l-next").onclick = () => {
+  const maps = (last && last.hello && last.hello.maps) || [], cur = last && last.state && last.state.map;
+  const i = maps.indexOf(cur);
+  if (i < 0 || i + 1 >= maps.length) { say("No level after " + (cur || "this one") + " in the WAD."); return; }
+  gotoMap(maps[i + 1]);
+};
+for (const k of ["master", "sfx", "music"]) {
+  $("v-" + k).addEventListener("input", (e) => {
+    $("v-" + k + "-n").textContent = e.target.value;
+    volPending[k] = Number(e.target.value);
+    volSentAt = Date.now();
+    // (a slider sends many: at most one every 150 ms, the last value always)
+    if (!volTimer) volTimer = setTimeout(() => { const v = volPending; volPending = {}; volTimer = null; cmd(Object.assign({ cmd: "volume" }, v)); }, 150);
+  });
+}
+for (const k of PIC) {
+  $("p-" + k).addEventListener("input", (e) => {
+    $("p-" + k + "-n").textContent = picShown(k, e.target.value);
+    picPending[k] = Number(e.target.value);
+    picSentAt = Date.now();
+    if (!picTimer) picTimer = setTimeout(() => { const v = picPending; picPending = {}; picTimer = null; cmd(Object.assign({ cmd: "picture" }, v)); }, 150);
+  });
+}
+for (const x of [0.5, 1, 2, 4, 8]) {
+  const b = document.createElement("button"); b.textContent = "x" + x; b.dataset.x = x;
+  b.onclick = () => cmd({ cmd: "speed", x }); $("speeds").append(b);
+}
+$("settings").addEventListener("input", (e) => {
+  formDirty = true;
+  $("s-dirty").hidden = false;
+  $("m-dirty").hidden = false;
+  if (e.target.name === "wad") fillLevels(e.target.value, null);
+  applyWhen();
+});
+// (the Multiplayer tab's fields are the form's, outside it: their changes marked as its own)
+$("sec-multi").addEventListener("input", () => {
+  formDirty = true;
+  $("s-dirty").hidden = false;
+  $("m-dirty").hidden = false;
+  applyWhen();
+});
+async function save() { const j = await act("api/settings", readForm(), "Saved."); if (j) { formDirty = false; $("s-dirty").hidden = true; $("m-dirty").hidden = true; } return j; }
+$("m-save").onclick = () => $("s-save").onclick();
+$("m-apply").onclick = () => $("s-apply").onclick();
+$("s-save").onclick = async () => { const j = await save(); if (j && j.restart_needed) say("Saved: restart the game to use them."); };
+$("s-apply").onclick = async () => { if (await save()) act(last && last.game.running ? "api/game/restart" : "api/game/start", {}, "Saved; (re)starting..."); };
+$("logfilter").onchange = () => { for (const d of $("log").children) d.hidden = !shown(d.dataset.k); $("log").scrollTop = $("log").scrollHeight; };
+$("logfollow").onclick = () => { follow = !follow; $("logfollow").classList.toggle("on", follow); };
+$("logclear").onclick = () => $("log").replaceChildren();
+$("tokenset").onclick = () => {
+  // (the token, or the whole address the console printed with it)
+  const v = $("tokenin").value.trim();
+  let t = v;
+  try { t = new URL(v).searchParams.get("t") || v; } catch (e) { /* (a token, not an address) */ }
+  token = t;
+  try { localStorage.setItem("evil-console-token", token); } catch (e) { /* (not kept) */ }
+  showToken();
+  $("tokenbox").style.display = "none"; seq = 0; $("log").replaceChildren();
+};
+// The layout: each section folded or not by its title, and moved by its grip within its column
+// or to the other; kept in this browser.
+// (a new name with the tabs: the layout kept from before them had other sections)
+const LAYOUT_KEY = "evil-console-layout-2";
+// The tabs: which kind of section is shown (kept in this browser).
+const TAB_KEY = "evil-console-tab";
+function showTab(tab) {
+  document.body.dataset.tab = tab;
+  for (const b of document.querySelectorAll("#tabs button[data-tab]")) b.classList.toggle("on", b.dataset.tab === tab);
+  try { localStorage.setItem(TAB_KEY, tab); } catch (e) { /* (not kept) */ }
+}
+for (const b of document.querySelectorAll("#tabs button[data-tab]")) b.onclick = () => showTab(b.dataset.tab);
+{ let t = "live"; try { t = localStorage.getItem(TAB_KEY) || t; } catch (e) { /* (the first) */ }
+  // (or the address's: ?tab=setup opens there, for a link to one)
+  t = new URLSearchParams(location.search).get("tab") || t;
+  showTab(["live", "evil", "setup", "multi", "debug"].includes(t) ? t : "live"); }
+const movable = () => [...document.querySelectorAll("main .col > section")].filter((s) => s.id !== "tokenbox");
+function saveLayout() {
+  const l = { cols: {}, collapsed: movable().filter((s) => s.classList.contains("collapsed")).map((s) => s.id) };
+  for (const c of document.querySelectorAll("main .col")) l.cols[c.id] = [...c.children].filter((e) => e.tagName === "SECTION").map((e) => e.id);
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch (e) { /* (not kept) */ }
+}
+function loadLayout() {
+  let l = null;
+  try { l = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null"); } catch (e) { /* (none) */ }
+  if (!l) return;
+  for (const [cid, ids] of Object.entries(l.cols || {})) {
+    const c = $(cid);
+    if (c) for (const id of ids) { const sec = $(id); if (sec && sec.id !== "tokenbox") c.append(sec); }
+  }
+  for (const id of l.collapsed || []) { const sec = $(id); if (sec) sec.classList.add("collapsed"); }
+}
+function chevron(sec) { sec.querySelector("h2 .chev").textContent = sec.classList.contains("collapsed") ? "\u25b8" : "\u25be"; }
+let dropLine = null;
+function clearDrop() { if (dropLine) { dropLine.remove(); dropLine = null; } }
+for (const sec of movable()) {
+  const h = sec.querySelector("h2");
+  const chev = document.createElement("span"); chev.className = "chev";
+  const grip = document.createElement("span"); grip.className = "grip"; grip.textContent = "\u22ee\u22ee"; grip.title = "Drag to move";
+  h.prepend(chev); h.append(grip);
+  h.addEventListener("click", (e) => {
+    if (e.target === grip || e.target.closest("button, input, select, a")) return;
+    sec.classList.toggle("collapsed"); chevron(sec); saveLayout();
+  });
+  grip.addEventListener("mousedown", () => { sec.draggable = true; });
+  sec.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", sec.id); e.dataTransfer.effectAllowed = "move"; sec.classList.add("dragging"); });
+  sec.addEventListener("dragend", () => { sec.draggable = false; sec.classList.remove("dragging"); clearDrop(); saveLayout(); });
+}
+for (const col of document.querySelectorAll("main .col")) {
+  col.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    const before = [...col.children].filter((c) => c.tagName === "SECTION" && !c.classList.contains("dragging") && c.id !== "tokenbox")
+      .find((c) => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+    if (!dropLine) { dropLine = document.createElement("div"); dropLine.className = "drop-line"; }
+    if (before) col.insertBefore(dropLine, before); else col.append(dropLine);
+  });
+  col.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const sec = $(e.dataTransfer.getData("text/plain"));
+    if (sec && dropLine && dropLine.parentNode === col) col.insertBefore(sec, dropLine);
+    clearDrop(); saveLayout();
+  });
+}
+// The line between the columns, dragged: the left one's width (kept with the layout).
+const SPLIT_KEY = "evil-console-left";
+function setLeft(px) { document.querySelector("main").style.setProperty("--left", px + "px"); }
+try { const w = Number(localStorage.getItem(SPLIT_KEY)); if (w > 0) setLeft(w); } catch (e) { /* (none) */ }
+$("col-split").addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  const main = document.querySelector("main"), box = main.getBoundingClientRect();
+  const pad = parseFloat(getComputedStyle(main).paddingLeft) || 0;
+  let w = null;
+  $("col-split").classList.add("moving"); document.body.classList.add("resizing");
+  const move = (m) => { w = Math.round(Math.max(240, Math.min(box.width - 360, m.clientX - box.left - pad))); setLeft(w); };
+  const up = () => {
+    window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
+    $("col-split").classList.remove("moving"); document.body.classList.remove("resizing");
+    if (w) try { localStorage.setItem(SPLIT_KEY, String(w)); } catch (e) { /* (not kept) */ }
+  };
+  window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+});
+$("col-split").addEventListener("dblclick", () => { setLeft(360); try { localStorage.removeItem(SPLIT_KEY); } catch (e) { /* (none) */ } });
+// A heading's "?": what the section is, said under it or put away again.
+for (const b of document.querySelectorAll("section h2 .help")) {
+  b.onclick = (e) => { e.stopPropagation(); const t = b.closest("h2").nextElementSibling; t.hidden = !t.hidden; b.classList.toggle("on", !t.hidden); };
+}
+// The "Advanced" folds: shut at first, each kept as it was left.
+const ADV_KEY = "evil-console-advanced";
+{
+  let open = {};
+  try { open = JSON.parse(localStorage.getItem(ADV_KEY) || "{}") || {}; } catch (e) { /* (none) */ }
+  for (const d of document.querySelectorAll("details.adv")) {
+    d.open = !!open[d.id];
+    d.addEventListener("toggle", () => { open[d.id] = d.open; try { localStorage.setItem(ADV_KEY, JSON.stringify(open)); } catch (e) { /* (not kept) */ } });
+  }
+}
+$("layout-reset").onclick = () => { try { localStorage.removeItem(ADV_KEY); localStorage.removeItem(LAYOUT_KEY); localStorage.removeItem(SPLIT_KEY); } catch (e) { /* (none) */ } location.reload(); };
+loadLayout();
+for (const sec of movable()) chevron(sec);
+poll();
+</script>
+</body>
+</html>

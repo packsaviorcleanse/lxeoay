@@ -1,0 +1,84 @@
+[package]
+name = "evilboom"
+version = "0.10.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Evil: a Doom bot that explores and finishes levels, playing DSDA-Doom in-process"
+authors = ["Quarkboy"]
+repository = "https://github.com/quarkboy/evil-boom"
+readme = "../README.md"
+keywords = ["doom", "bot", "game-ai", "neuro-sama"]
+publish = false
+
+# The release's fourth number (0.8.5.1): Cargo's own version takes three, so it's kept here
+# and build.rs puts the two together (0: none, the version as above).
+[package.metadata.evil]
+fix = 0
+
+[lib]
+name = "evilboom"
+path = "src/lib.rs"
+
+[[bin]]
+name = "evil-boom"
+path = "src/main.rs"
+
+[features]
+default = ["viewer"]
+# the `evil-boom watch` window (the engine's SDL) and the score's (minifb: Windows, X11); off
+# for a headless build
+viewer = ["dep:minifb", "dep:font8x8", "dep:png", "dep:fontdue"]
+# a sampling profiler built in (`EVIL_PROFILE=FILE`: the stacks sampled, folded, for
+# tools/dev/profile.py). Off unless asked for: `--features profile`
+profile = ["dep:pprof"]
+
+[dependencies]
+libloading = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# (the Neuro integration's WebSocket: plain ws:// to a local server, no TLS)
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+# (the GPT stand-in for Evil: an OpenAI-compatible chat API over HTTPS)
+ureq = { version = "2", features = ["json"] }
+sha2 = "0.10"
+# (the score's window. X11 only: its Wayland window has no decorations where the compositor gives none, WSLg among
+# them; X11 windows get them there and on Wayland desktops through XWayland)
+minifb = { version = "0.28", optional = true, default-features = false, features = ["x11"] }
+font8x8 = { version = "0.3", optional = true }
+png = { version = "0.17", optional = true }
+# (the stream console's web page and API, evil-boom console: plain HTTP, small and threaded)
+tiny_http = { version = "0.12", default-features = false }
+fontdue = { version = "0.9.5", optional = true }
+pprof = { version = "0.15", optional = true, default-features = false }
+
+# Three profiles (docs/BUILDING.md, "Build profiles"):
+#
+# release: the working build. Tests, sweeps, the three-lives test and watching while
+# developing all use it (`cargo build --release`).
+# (no LTO, 16 codegen units, incremental: a change rebuilds in ~12s, not ~110s; the bot runs
+# under 1% slower, measured on MAP17 and a 4-map sweep)
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+incremental = true
+debug = 1
+
+# dist: what's published (`cargo build --profile dist`; the release workflow's). Whole-program
+# optimisation, one codegen unit, no debug info; the symbol table kept, so a crash's backtrace
+# still names its functions. Slow to build: not for the day's work.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+incremental = false
+debug = false
+strip = "debuginfo"
+
+# profiling: the working build with full debug info, for a sampling profiler (perf, samply)
+# to name lines and inlined calls (`cargo build --profile profiling`; frame pointers with
+# RUSTFLAGS="-C force-frame-pointers=yes").
+[profile.profiling]
+inherits = "release"
+debug = 2
+strip = "none"
